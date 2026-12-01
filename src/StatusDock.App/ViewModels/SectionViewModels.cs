@@ -17,6 +17,8 @@ public sealed partial class HrmViewModel : ObservableObject
     [ObservableProperty] private bool _isConfigured;
     [ObservableProperty] private bool _hasData;
     [ObservableProperty] private bool _isOnShift;
+    /// <summary>Taskbar strip attendance state (punched-out warning only on real evidence).</summary>
+    [ObservableProperty] private AttendanceStripState _stripState;
     [ObservableProperty] private string _statusText = "Not connected";
     [ObservableProperty] private Brush _statusBrush = Palette.Neutral;
     [ObservableProperty] private string _workedText = "—";
@@ -46,6 +48,7 @@ public sealed partial class HrmViewModel : ObservableObject
         HasData = m.HasData && v.HasData;
         IsStale = m.HasData && m.IsStale;
         IsOnShift = v.IsOnShift;
+        StripState = AttendanceCalculator.StripState(configured, HasData, v, m.Status, now);
         ErrorText = m.LastErrorKind is HrmErrorKind.None or HrmErrorKind.NotConfigured ? null : m.LastError;
 
         Health = !configured ? new ProviderHealth(ProviderStatus.NotConfigured, "Not connected")
@@ -63,7 +66,7 @@ public sealed partial class HrmViewModel : ObservableObject
         TargetText = $"of {TimeFormat.Minutes(targetMinutes)}";
         Progress = HasData ? v.Progress : 0;
         RemainingText = !HasData ? "" : v.TargetReached ? "Target reached" : $"{TimeFormat.Minutes(v.RemainingMinutes)} left";
-        EtaText = v.ExpectedCompletion is { } eta ? $"Done ≈ {eta.ToLocalTime():HH:mm}" : HasData && !v.TargetReached && !v.IsOnShift ? "Paused (off shift)" : "";
+        EtaText = v.ExpectedCompletion is { } eta ? $"Done ≈ {(m.CompanyOffset is { } off ? eta.ToOffset(off) : eta.ToLocalTime()):HH:mm}" : HasData && !v.TargetReached && !v.IsOnShift ? "Paused (off shift)" : "";
         FirstInText = Fmt(v.FirstIn);
         LastInText = Fmt(v.LastIn);
         LastOutText = Fmt(v.LastOut);
@@ -76,13 +79,32 @@ public sealed partial class HrmViewModel : ObservableObject
             ? "Punch history needs the optional attendance.punches.read scope on your HRM key."
             : m.TodaysPunches is { Count: 0 } ? "No punches recorded today." : "";
         Sync(Punches, (m.PunchesAvailable == true && HasData ? m.TodaysPunches ?? [] : [])
-            .Select(p => new InfoRow($"{p.PunchedAt.ToLocalTime():HH:mm}", $"{p.Type}{(p.Voided ? " (voided)" : "")} · {p.Source}")).ToList());
-        Sync(History, m.History.OrderByDescending(d => d.LocalDate).Take(14).Select(d => new HistoryRow(
-            d.LocalDate.ToString("ddd dd MMM"), d.Status ?? "—", TimeFormat.Minutes(d.WorkedMinutes),
-            Fmt(d.FirstInAt), Fmt(d.LastOutAt), targetMinutes > 0 ? Math.Clamp(d.WorkedMinutes / (double)targetMinutes, 0, 1) : 0)).ToList());
+            .Select(p => new InfoRow(Fmt(p.PunchedAt), $"{PunchType(p.Type)}{(p.Voided ? " (voided)" : "")}{(p.Source is null ? "" : $" · {p.Source.ToLowerInvariant()}")}")).ToList());
+        // The current day's row uses the same live value as the main card (settled pairs + the open period).
+        var currentDate = HasData ? m.Today?.LocalDate : null;
+        Sync(History, m.History.OrderByDescending(d => d.LocalDate).Take(14).Select(d =>
+        {
+            var worked = d.LocalDate == currentDate ? v.WorkedMinutes : d.WorkedMinutes;
+            return new HistoryRow(
+                d.LocalDate.ToString("ddd dd MMM") + (d.LocalDate == currentDate && v.IsOnShift ? " · live" : ""),
+                Pretty(d.Status), TimeFormat.Minutes(worked), Fmt(d.FirstInAt), Fmt(d.LastOutAt),
+                targetMinutes > 0 ? Math.Clamp(worked / (double)targetMinutes, 0, 1) : 0);
+        }).ToList());
     }
 
-    private static string Fmt(DateTimeOffset? t) => t is { } x ? x.ToLocalTime().ToString("HH:mm") : "—";
+    /// <summary>
+    /// HRM times are company-local with an offset; show them exactly as HRM does (so they match the HRM dashboard),
+    /// not converted to this PC's time zone.
+    /// </summary>
+    private static string Fmt(DateTimeOffset? t) => t is { } x ? x.DateTime.ToString("HH:mm") : "—";
+
+    private static string PunchType(string t) => t.ToUpperInvariant() switch
+    {
+        "IN" => "In", "OUT" => "Out", "BREAK_IN" => "Break start", "BREAK_OUT" => "Break end", var o => o,
+    };
+
+    private static string Pretty(string? status) => string.IsNullOrEmpty(status) ? "—"
+        : string.Join(' ', status.Split('_', StringSplitOptions.RemoveEmptyEntries).Select(w => w[..1].ToUpperInvariant() + w[1..].ToLowerInvariant()));
 
     internal static void Sync<T>(ObservableCollection<T> target, IReadOnlyList<T> items)
     {
@@ -145,10 +167,19 @@ public sealed partial class UsageViewModel : ObservableObject
 
     public sealed record SessionStatRow(string Project, string Session, string Model, string Context, string Cost);
 
-    public void Update(UsageTracker u, IEnumerable<Core.Sessions.SessionInfo> sessions, bool integrationInstalled, DateTimeOffset now)
+    /// <param name="hooksWithoutStatusLine">
+    /// Hooks are arriving but Claude Code has never run the status line: the Cursor / VS Code chat panel doesn't run
+    /// custom status lines (verified: 0 invocations while hooks fired), so it never reports rate limits.
+    /// </param>
+    public void Update(UsageTracker u, IEnumerable<Core.Sessions.SessionInfo> sessions, bool integrationInstalled, DateTimeOffset now,
+        bool hooksWithoutStatusLine = false)
     {
         FiveHour.Update(u.View("five_hour"), now);
         Weekly.Update(u.View("seven_day"), now);
+        if (hooksWithoutStatusLine && u.LastRateLimitsAt is null)
+        {
+            FiveHour.Note = Weekly.Note = "Not reported by the Cursor / VS Code chat panel";
+        }
         var views = u.AllViews();
         while (Windows.Count > views.Count) Windows.RemoveAt(Windows.Count - 1);
         for (var i = 0; i < views.Count; i++)
@@ -158,13 +189,19 @@ public sealed partial class UsageViewModel : ObservableObject
         }
         HasAnyData = u.LastRateLimitsAt is not null;
         SourceText = u.LastRateLimitsAt is { } at
-            ? $"From Claude Code's status line · last received {TimeFormat.Ago(at, now)}"
+            ? $"From Claude Code's status line · last received {TimeFormat.Ago(at, now)}" +
+              (hooksWithoutStatusLine ? " (updates only while Claude Code runs in a terminal)" : "")
+            : hooksWithoutStatusLine
+                ? "Unavailable: Claude Code reports 5-hour and weekly usage only through its status line, which the Cursor / VS Code chat panel " +
+                  "doesn't run. Use Claude Code once in a terminal (for example run claude in Cursor's terminal) and the values appear here; " +
+                  "they're kept until they reset. StatusDock never reads your Claude login or estimates usage."
             : u.LastStatusLineAt is not null
                 ? "Claude Code is reporting sessions but no subscription limits (they appear for Pro/Max sign-ins after the first response)."
                 : integrationInstalled
                     ? "Waiting for Claude Code to report usage (it does so after a response in any session)."
                     : "Enable the Claude Code integration in Connections to receive usage.";
         Health = !integrationInstalled && u.LastStatusLineAt is null ? new ProviderHealth(ProviderStatus.NotConfigured, "Integration not enabled")
+            : u.LastRateLimitsAt is null && hooksWithoutStatusLine ? new ProviderHealth(ProviderStatus.Unavailable, "Not reported by the Cursor panel")
             : u.LastRateLimitsAt is null ? new ProviderHealth(ProviderStatus.Connecting, "Waiting for data")
             : now - u.LastRateLimitsAt > u.StaleAfter ? new ProviderHealth(ProviderStatus.Stale, "Stale", u.LastRateLimitsAt)
             : new ProviderHealth(ProviderStatus.Connected, "Live", u.LastRateLimitsAt);

@@ -27,6 +27,20 @@
   4. for the status line, print one line and cache the latest `rate_limits` to disk so StatusDock has them even if it wasn't running.
 - **`StatusDock.App`** is the shell. It holds platform services (tray, credentials, autostart, single instance, liveness) and the views.
 
+## Taskbar status strip
+
+Windows has no supported API for drawing text inside the taskbar, so the strip is StatusDock's own small window. It uses no Explorer injection and doesn't modify the taskbar:
+
+- **Window** (`TaskbarStripWindow`): transparent (layered), topmost, non-activating tool window. It spans the free gap and its content is right-aligned against the tray. Fully transparent pixels are click-through, so only the stats themselves take the mouse.
+- **Measurement** (`TaskbarProbe`):
+  - Win32 every second (250 ms with an auto-hide taskbar): `Shell_TrayWnd` and `TrayNotifyWnd` rectangles, monitor DPI, auto-hide state (`SHAppBarMessage`), and full-screen state (`SHQueryUserNotificationState`).
+  - UI Automation on a background thread, about every 3 s and soon after any foreground-window change: where the taskbar's own buttons end. Windows 11 draws those in XAML, so Win32 rectangles don't reveal it. About 15 ms per query.
+- **Placement** (`StripLayout`, pure and unit-tested): keeps 6 DIPs clear of the buttons and the tray, caps the width at 320 DIPs, and hides for vertical, auto-hidden or missing taskbars and for full-screen apps.
+- **Fit:** expanded → compact → narrow (no separators or prefixes) → fewer items (unavailable first, then the last in the user's order). It hides only when one item doesn't fit. The fit is re-evaluated only when the gap or the content changes.
+- **Z-order:** clicking the taskbar raises it above other topmost windows. The strip re-asserts TOPMOST only when the taskbar is actually above it, so it doesn't fight other windows.
+- **Explorer restart:** the taskbar handle is looked up on every tick, and a changed handle triggers a fresh measurement.
+- **Cost:** about 1 % of one core with everything running, measured on the development PC.
+
 ## Session state machine
 
 There are three signal sources, in priority order. Each state records its **basis** (Event, Reconciled, Inferred or Restored) so the UI never presents an inference as a fact.
@@ -48,7 +62,22 @@ Rules:
 - **No timeouts:** a long-running turn stays Running as long as Claude Code reports busy.
 - **Restart:** sessions restored after a StatusDock restart are *Unknown* until reconciled.
 
-Polling cadence for `claude agents` is adaptive (5 s / 15 s / 60 s / 120 s) and runs at below-normal priority. It is also triggered when the popup or dashboard opens. Each call takes about 0.3–0.6 s, measured.
+Each `claude agents` call costs 0.4–1.2 s of CPU in a child process (measured), so polling is adaptive and runs at below-normal priority:
+
+| Situation | Interval |
+|---|---|
+| Hooks active, session busy | 60 s |
+| Hooks active, sessions idle | 180 s |
+| Hooks active, no sessions | 300 s |
+| No hooks, session busy | 30 s |
+| No hooks, sessions idle | 60 s |
+| No hooks, no sessions | 120 s |
+| No hooks, a window open | 10 s |
+| Confirming a possible interrupt | 5 s |
+
+It also runs when the popup or dashboard opens.
+
+HRM is polled every 5 minutes for `/me/status` and yesterday + today. The 14-day history is fetched every 30 minutes, and punch rows only if the key allows them. Retries back off from 1 to 30 minutes. A revoked key or a missing permission is checked every 30 minutes. HRM retries about 5 s after the network comes back, and again after resume from sleep.
 
 ## Adding an integration
 

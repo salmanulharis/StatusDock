@@ -20,8 +20,15 @@ public sealed class AppPaths
     public AppPaths(string root) => Root = root;
 
     /// <summary>%LOCALAPPDATA%\StatusDock (shared with the installer root; data lives in sub-folders).</summary>
-    public static AppPaths Default { get; } = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatusDock.Data"));
+    /// <summary>
+    /// The real per-user data root, %LOCALAPPDATA%\StatusDock.Data. Deliberately not configurable through the
+    /// environment: an alternative folder alone does not isolate an instance (credentials, Claude Code settings and
+    /// the network stay real). Isolated runs use <see cref="Runtime.DemoEnvironment"/> (<c>--demo</c>).
+    /// </summary>
+    public static string ProductionRoot { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatusDock.Data");
+
+    public static AppPaths Default { get; } = new(ProductionRoot);
 
     public string Root { get; }
     public string DataDir => Path.Combine(Root, "data");

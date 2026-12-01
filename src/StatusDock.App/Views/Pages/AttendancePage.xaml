@@ -59,9 +59,9 @@
                             <TextBlock Text="{Binding RemainingText}" Style="{StaticResource SD.Caption}"/>
                         </DockPanel>
                         <UniformGrid Columns="4" Margin="0,18,0,0">
-                            <StackPanel><TextBlock Text="First in" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding FirstInText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
-                            <StackPanel><TextBlock Text="Last in" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding LastInText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
-                            <StackPanel><TextBlock Text="Last out" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding LastOutText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
+                            <StackPanel><TextBlock Text="First punch-in" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding FirstInText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
+                            <StackPanel><TextBlock Text="Latest punch-in" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding LastInText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
+                            <StackPanel><TextBlock Text="Latest punch-out" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding LastOutText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
                             <StackPanel><TextBlock Text="Punches" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding PunchCountText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
                         </UniformGrid>
                         <TextBlock Style="{StaticResource SD.Muted}" Margin="0,16,0,0" TextWrapping="Wrap" TextTrimming="None"

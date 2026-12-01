@@ -69,6 +69,19 @@ public static class PopupPlacement
         return new Placement(x, y, scale, edge);
     }
 
+    /// <summary>Height (in DIPs) of the work area on the monitor that holds the anchor, minus the popup gaps.</summary>
+    public static double MaxHeightDip(RECT? anchor)
+    {
+        RECT a;
+        if (anchor is { } r) a = r;
+        else { GetCursorPos(out var p); a = new RECT { Left = p.X, Top = p.Y, Right = p.X + 1, Bottom = p.Y + 1 }; }
+        var mon = MonitorFromRect(ref a, MONITOR_DEFAULTTONEAREST);
+        var mi = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(mon, ref mi)) return double.PositiveInfinity;
+        var scale = GetDpiForMonitor(mon, 0, out var dpiX, out _) == 0 ? dpiX / 96.0 : 1.0;
+        return Math.Max(240, mi.rcWork.Height / scale - 2 * Gap - 4);
+    }
+
     private static TaskbarEdge DetectEdge(RECT work, RECT monitor, RECT anchor)
     {
         if (work.Bottom < monitor.Bottom) return TaskbarEdge.Bottom;

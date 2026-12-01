@@ -71,7 +71,7 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <TextBlock Style="{StaticResource SD.Muted}" Text="Session statistics appear once Claude Code reports them through the status line."
-                               Visibility="{Binding HasAnyData, Converter={StaticResource InverseBoolToVis}}" Margin="0,6,0,0"/>
+                               Visibility="{Binding SessionStats.Count, Converter={StaticResource ZeroToVis}}" Margin="0,6,0,0"/>
                 </StackPanel>
             </Border>
 

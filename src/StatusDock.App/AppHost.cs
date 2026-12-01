@@ -9,6 +9,7 @@ using StatusDock.Core.Hrm;
 using StatusDock.Core.Integration;
 using StatusDock.Core.Ipc;
 using StatusDock.Core.Providers;
+using StatusDock.Core.Runtime;
 using StatusDock.Core.Sessions;
 using StatusDock.Core.Settings;
 
@@ -30,16 +31,22 @@ public sealed class AppHost : IAsyncDisposable
     private volatile bool _dirty;
     private DateTimeOffset _lastCliRun = DateTimeOffset.MinValue;
 
-    public AppHost(AppPaths paths, ILog log)
+    public AppHost(RuntimeProfile profile, ILog log)
     {
-        Paths = paths;
+        Profile = profile;
+        Paths = profile.Paths;
         Log = log;
-        Settings = AppSettings.Load(paths.SettingsFile);
-        IsFirstRun = !File.Exists(paths.SettingsFile);
+        _credentials = profile.Credentials;
+        // Demo: demo settings or demo defaults, sanitised — never the real settings file.
+        Settings = profile.LoadSettings();
+        IsFirstRun = !profile.IsDemo && !File.Exists(Paths.SettingsFile);
+        if (Settings.Migrated && !IsFirstRun && !profile.IsDemo)
+            try { Settings.Save(Paths.SettingsFile); } catch { /* retried on the next save */ }
         // Portable / development copies never register themselves at sign-in unless the user opts in.
         if (IsFirstRun) Settings.LaunchAtStartup = IsInstalled;
 
-        _http = new HttpClient(new SocketsHttpHandler
+        // Demo: the demo handler serves invented data and refuses every other request (no network at all).
+        _http = new HttpClient(profile.HrmHandler ?? new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             AutomaticDecompression = System.Net.DecompressionMethods.All,
@@ -49,11 +56,15 @@ public sealed class AppHost : IAsyncDisposable
         Tracker = new SessionTracker(new GitAwareProjectResolver()) { HistoryRetention = TimeSpan.FromHours(Settings.ActivityRetentionHours) };
         Usage = new UsageTracker();
         Hrm = new HrmMonitor(CreateHrmClient);
-        Cli = new ClaudeCli(log) { Override = Settings.ClaudeExecutableOverride };
+        Cli = new ClaudeCli(log) { Override = Settings.ClaudeExecutableOverride, DemoSource = profile.SessionSource };
         Bridge = new BridgeServer(log);
-        Integration = new ClaudeSettingsIntegration(ClaudeSettingsIntegration.DefaultSettingsPath(), paths);
+        Integration = new ClaudeSettingsIntegration(profile.ClaudeSettingsPath, Paths);
         ApplySettingsToMonitors();
     }
+
+    private readonly ICredentialStore _credentials;
+    public RuntimeProfile Profile { get; }
+    public bool IsDemo => Profile.IsDemo;
 
     public static string AppVersion => typeof(AppHost).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -96,7 +107,9 @@ public sealed class AppHost : IAsyncDisposable
     {
         Paths.EnsureCreated();
         RestoreState();
-        BridgeAvailable = BridgeDeployer.Deploy(Paths, Log);
+        // Demo: no bridge copy and no pipe listener, so real Claude Code hook events can never reach a demo.
+        BridgeAvailable = Profile.AllowBridge && BridgeDeployer.Deploy(Paths, Log);
+        if (IsDemo) Usage.ApplyStatusLine(DemoData.RateLimits(), DateTimeOffset.Now);
 
         Tracker.Changed += () => { _dirty = true; StateChanged?.Invoke(); };
         Tracker.Transition += OnSessionTransition;
@@ -104,9 +117,10 @@ public sealed class AppHost : IAsyncDisposable
         Hrm.Changed += () => { _dirty = true; StateChanged?.Invoke(); };
         Hrm.Notify += OnHrmEvent;
         Bridge.Received += OnBridgeMessage;
-        Bridge.Start();
+        if (Profile.AllowBridge) Bridge.Start();
 
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
         SystemEvents.SessionEnding += (_, _) => SaveState();
 
         _livenessTimer = new Timer(_ => SafeRun(() =>
@@ -119,12 +133,13 @@ public sealed class AppHost : IAsyncDisposable
 
         _ = Task.Run(() => CliLoop(_cts.Token));
         _ = Task.Run(() => HrmLoop(_cts.Token));
-        Log.Info($"StatusDock {AppVersion} started");
+        Log.Info(IsDemo ? $"StatusDock {AppVersion} started in DEMO mode (isolated: demo data only, no credentials, network, hooks or settings of the real app)" : $"StatusDock {AppVersion} started");
     }
 
     public async ValueTask DisposeAsync()
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
         _cts.Cancel();
         _livenessTimer?.Dispose();
         _saveTimer?.Dispose();
@@ -142,7 +157,8 @@ public sealed class AppHost : IAsyncDisposable
         Settings.Normalize();
         Settings.Save(Paths.SettingsFile);
         ApplySettingsToMonitors();
-        try { AutoStart.Refresh(Settings.LaunchAtStartup); } catch (Exception ex) { Log.Warn("Autostart update failed", ex); }
+        if (Profile.AllowAutostart)
+            try { AutoStart.Refresh(Settings.LaunchAtStartup); } catch (Exception ex) { Log.Warn("Autostart update failed", ex); }
         StateChanged?.Invoke();
     }
 
@@ -159,16 +175,16 @@ public sealed class AppHost : IAsyncDisposable
 
     // ================================================================ HRM
 
-    public string HrmCredentialTarget => CredentialStore.HrmTarget(Settings.HrmOrigin);
-    public bool HrmHasKey => !string.IsNullOrEmpty(CredentialStore.Read(HrmCredentialTarget));
+    public string HrmCredentialTarget => HrmCredentials.Target(Settings.HrmOrigin);
+    public bool HrmHasKey => !string.IsNullOrEmpty(_credentials.Read(HrmCredentialTarget));
 
     private HrmClient? CreateHrmClient()
     {
         if (!Settings.HrmEnabled) return null;
         if (!Uri.TryCreate(Settings.HrmOrigin, UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps) return null;
         var target = HrmCredentialTarget;
-        if (string.IsNullOrEmpty(CredentialStore.Read(target))) return null;
-        return new HrmClient(_http, origin, () => CredentialStore.Read(target));
+        if (string.IsNullOrEmpty(_credentials.Read(target))) return null;
+        return new HrmClient(_http, origin, () => _credentials.Read(target));
     }
 
     /// <summary>Validate a key against HRM (read-only GET) before storing it.</summary>
@@ -177,7 +193,8 @@ public sealed class AppHost : IAsyncDisposable
         if (!Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             return (false, "The HRM address must start with https://");
         apiKey = apiKey.Trim();
-        if (apiKey.Length < 10) return (false, "That doesn't look like an HRM API key (expected hrm_<prefix>_<secret>).");
+        if (apiKey.Length < 10 || !apiKey.StartsWith("hrm_", StringComparison.Ordinal) || apiKey.Any(char.IsWhiteSpace))
+            return (false, "That doesn't look like an HRM API key. Paste the full key shown once by HRM (it starts with hrm_).");
         try
         {
             var client = new HrmClient(_http, uri, () => apiKey);
@@ -185,7 +202,9 @@ public sealed class AppHost : IAsyncDisposable
             var today = AttendanceCalculator.CompanyToday(DateTimeOffset.Now, status.LastPunchTime?.Offset);
             await client.GetAttendanceAsync(today, today, _cts.Token);
             UpdateSettings(s => { s.HrmOrigin = uri.GetLeftPart(UriPartial.Authority); s.HrmEnabled = true; });
-            CredentialStore.Write(HrmCredentialTarget, apiKey);
+            _credentials.Write(HrmCredentialTarget, apiKey);
+            Hrm.ResetForNewKey(clearData: false);
+            Log.Info("HRM key verified and stored in Windows Credential Manager"); // never the key itself
             RequestHrmRefresh();
             return (true, "Connected. Attendance data is readable with this key.");
         }
@@ -206,7 +225,11 @@ public sealed class AppHost : IAsyncDisposable
 
     public void DisconnectHrm()
     {
-        CredentialStore.Delete(HrmCredentialTarget);
+        _credentials.Delete(HrmCredentialTarget);
+        // Also forget the cached attendance so nothing personal stays on disk after disconnecting.
+        Hrm.ResetForNewKey(clearData: true);
+        try { File.Delete(Paths.HrmCacheFile); } catch { /* best effort */ }
+        Log.Info("HRM disconnected; key and cached attendance removed");
         StateChanged?.Invoke();
         RequestHrmRefresh();
     }
@@ -240,11 +263,15 @@ public sealed class AppHost : IAsyncDisposable
     {
         var sessions = Tracker.Sessions;
         var hooksActive = LastHookAt is { } h && DateTimeOffset.Now - h < TimeSpan.FromHours(12);
+        // Each `claude agents` call costs ~0.4–1.2 s of CPU in a child process (measured), so poll only as often as
+        // the evidence requires. With hooks, events arrive instantly and the CLI is just a safety net.
+        var busy = sessions.Any(s => s.State is SessionState.Running or SessionState.Waiting);
+        var live = sessions.Any(s => s.IsLive);
         TimeSpan d;
-        if (sessions.Any(s => s.PendingIdleSince is not null)) d = TimeSpan.FromSeconds(5);
-        else if (sessions.Any(s => s.State is SessionState.Running or SessionState.Waiting)) d = TimeSpan.FromSeconds(15);
-        else if (sessions.Any(s => s.IsLive)) d = TimeSpan.FromSeconds(60);
-        else d = TimeSpan.FromSeconds(120);
+        if (sessions.Any(s => s.PendingIdleSince is not null)) d = TimeSpan.FromSeconds(5);   // confirming a possible interrupt
+        else if (hooksActive) d = TimeSpan.FromSeconds(busy ? 60 : live ? 180 : 300);
+        else d = TimeSpan.FromSeconds(busy ? 30 : live ? 60 : 120);
+        // Without hooks the CLI is the only signal: refresh faster while the user is actually looking.
         if (!hooksActive && UiVisible) d = TimeSpan.FromSeconds(Math.Min(d.TotalSeconds, 10));
         return d;
     }
@@ -368,6 +395,17 @@ public sealed class AppHost : IAsyncDisposable
 
     // ================================================================ power / persistence
 
+    private void OnNetworkAvailabilityChanged(object? sender, System.Net.NetworkInformation.NetworkAvailabilityEventArgs e)
+    {
+        if (!e.IsAvailable) return;
+        // Retry HRM soon after reconnecting instead of waiting out the backoff (give DNS/VPN a moment).
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            if (Hrm.OnNetworkRestored()) { Log.Info("Network available again; retrying HRM"); RequestHrmRefresh(); }
+        });
+    }
+
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Suspend) SafeRun(SaveState);
@@ -416,11 +454,21 @@ public sealed class AppHost : IAsyncDisposable
 
     public IntegrationStatus IntegrationStatus() => Integration.GetStatus(Paths.BridgeExe);
 
-    public IntegrationResult InstallIntegration()
+    private static readonly IntegrationResult DemoRefused =
+        new(false, false, "Not available in demo mode: demo mode never changes Claude Code settings.");
+
+    /// <summary>What enabling would change in Claude Code's settings. Writes nothing.</summary>
+    public IntegrationPreview PreviewIntegration() => Profile.AllowClaudeIntegrationChanges
+        ? Integration.PreviewInstall(Paths.BridgeExe)
+        : new IntegrationPreview(false, false, DemoRefused.Message, Profile.ClaudeSettingsPath, false, null, "", "", [], [], Paths.BackupDir);
+
+    /// <param name="reviewedHash">Hash of settings.json as shown in the preview; the install is refused if it changed since.</param>
+    public IntegrationResult InstallIntegration(string? reviewedHash)
     {
+        if (!Profile.AllowClaudeIntegrationChanges) return DemoRefused;
         if (!BridgeDeployer.Deploy(Paths, Log) || !File.Exists(Paths.BridgeExe))
             return new IntegrationResult(false, false, "The StatusDock bridge executable is missing; reinstall StatusDock.");
-        var r = Integration.Install(Paths.BridgeExe);
+        var r = Integration.Install(Paths.BridgeExe, expectedOriginalHash: reviewedHash);
         Log.Info("Integration install: " + r.Message);
         StateChanged?.Invoke();
         return r;
@@ -428,6 +476,7 @@ public sealed class AppHost : IAsyncDisposable
 
     public IntegrationResult RemoveIntegration()
     {
+        if (!Profile.AllowClaudeIntegrationChanges) return DemoRefused;
         var r = Integration.Uninstall();
         Log.Info("Integration remove: " + r.Message);
         StateChanged?.Invoke();
@@ -436,6 +485,7 @@ public sealed class AppHost : IAsyncDisposable
 
     public IntegrationResult RollbackIntegration()
     {
+        if (!Profile.AllowClaudeIntegrationChanges) return DemoRefused;
         var r = Integration.RollbackToLastBackup();
         Log.Info("Integration rollback: " + r.Message);
         StateChanged?.Invoke();

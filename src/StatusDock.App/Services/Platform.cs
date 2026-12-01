@@ -89,14 +89,53 @@ public static class CredentialStore
 
     public static void Delete(string target) => NativeMethods.CredDeleteW(target, NativeMethods.CRED_TYPE_GENERIC, 0);
 
-    public static string HrmTarget(string origin)
-    {
-        var host = Uri.TryCreate(origin, UriKind.Absolute, out var u) ? u.Host : origin;
-        return $"StatusDock/HRM/{host}";
-    }
+    public static string HrmTarget(string origin) => Core.Runtime.HrmCredentials.Target(origin);
+}
+
+/// <summary>Production secret storage: Windows Credential Manager (per user, DPAPI-protected).</summary>
+public sealed class WindowsCredentialStore : Core.Runtime.ICredentialStore
+{
+    public string? Read(string target) => CredentialStore.Read(target);
+    public void Write(string target, string secret) => CredentialStore.Write(target, secret);
+    public void Delete(string target) => CredentialStore.Delete(target);
 }
 
 /// <summary>Per-user "launch at sign-in" via HKCU\...\Run. No admin rights needed.</summary>
+/// <summary>
+/// Read-only check of whether Windows shows StatusDock's tray icon on the taskbar or hides it behind the ^ overflow.
+/// Windows 11 records this per executable under HKCU\Control Panel\NotifyIconSettings (IsPromoted = 1 when visible).
+/// StatusDock never writes these values: the user decides where the icon goes.
+/// </summary>
+public static class TrayVisibility
+{
+    /// <returns>true = visible on the taskbar, false = hidden in the overflow, null = unknown (e.g. Windows 10).</returns>
+    public static bool? IsIconOnTaskbar()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (exe is null) return null;
+            using var root = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings");
+            if (root is null) return null;
+            foreach (var name in root.GetSubKeyNames())
+            {
+                using var k = root.OpenSubKey(name);
+                if (k?.GetValue("ExecutablePath") is not string path) continue;
+                if (!string.Equals(Path.GetFullPath(path), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase)) continue;
+                return k.GetValue("IsPromoted") is int promoted && promoted == 1;
+            }
+            return null; // not registered yet
+        }
+        catch { return null; }
+    }
+
+    public static void OpenTaskbarSettings()
+    {
+        try { Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true }); }
+        catch { /* settings app unavailable */ }
+    }
+}
+
 public static class AutoStart
 {
     private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -140,12 +179,13 @@ public sealed class SingleInstance : IDisposable
 
     private SingleInstance(Mutex m, EventWaitHandle show, EventWaitHandle popup) { _mutex = m; _show = show; _popup = popup; }
 
-    public static SingleInstance? TryAcquire(bool popupRequest = false)
+    /// <param name="name">"StatusDock" for the real app; demo mode uses its own name so it never touches the real instance.</param>
+    public static SingleInstance? TryAcquire(bool popupRequest = false, string name = "StatusDock")
     {
         var user = Environment.UserName.Replace('\\', '_');
-        var mutex = new Mutex(true, $@"Local\StatusDock.Instance.{user}", out var created);
-        var show = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\StatusDock.Show.{user}");
-        var popup = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\StatusDock.Popup.{user}");
+        var mutex = new Mutex(true, $@"Local\{name}.Instance.{user}", out var created);
+        var show = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{name}.Show.{user}");
+        var popup = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{name}.Popup.{user}");
         if (created) return new SingleInstance(mutex, show, popup);
         (popupRequest ? popup : show).Set();
         mutex.Dispose();

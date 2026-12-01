@@ -19,6 +19,12 @@ public partial class DashboardWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         _factory = factory;
+        // Fit the work area at high display scaling (e.g. 150 % on 1080p leaves ~688 DIPs of height).
+        var wa = SystemParameters.WorkArea;
+        if (MinHeight > wa.Height - 24) MinHeight = Math.Max(360, wa.Height - 24);
+        if (MinWidth > wa.Width - 24) MinWidth = Math.Max(560, wa.Width - 24);
+        if (Height > wa.Height - 24) Height = Math.Max(MinHeight, wa.Height - 24);
+        if (Width > wa.Width - 24) Width = Math.Max(MinWidth, wa.Width - 24);
         SourceInitialized += (_, _) => ApplyChrome();
         ThemeService.Changed += () => Dispatcher.BeginInvoke(ApplyChrome);
     }

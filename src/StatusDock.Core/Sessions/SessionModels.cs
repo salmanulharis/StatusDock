@@ -77,6 +77,12 @@ public sealed class SessionInfo
     public int TurnTasksCreated { get; set; }
     public int TurnTasksCompleted { get; set; }
     public int BackgroundRunning { get; set; }
+    /// <summary>When Claude Code last reported the background task list (hook data only).</summary>
+    public DateTimeOffset? BackgroundUpdatedAt { get; set; }
+    /// <summary>Background work currently known to be running: background tasks plus active subagents.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int BackgroundWork => BackgroundRunning + ActiveSubagents.Count;
+    /// <summary>A session started as a background agent (not an interactive chat).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsBackgroundSession => Kind is not null && !Kind.Equals("interactive", StringComparison.OrdinalIgnoreCase);
     public HashSet<string> ActiveSubagents { get; set; } = [];
     public int SubagentsCompleted { get; set; }
     public DateTimeOffset? PendingIdleSince { get; set; }

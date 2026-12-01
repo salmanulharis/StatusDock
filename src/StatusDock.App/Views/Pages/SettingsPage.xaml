@@ -68,6 +68,53 @@
                 </StackPanel>
             </Border>
 
+            <!-- Taskbar strip -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="TASKBAR STRIP" Style="{StaticResource SD.SectionTitle}"/>
+                    <TextBlock Style="{StaticResource SD.Caption}" Margin="0,0,0,8" TextWrapping="Wrap" TextTrimming="None"
+                               Text="Live stats shown on the taskbar, just left of the system tray. Hover or click them to open the summary. It only uses free taskbar space and hides itself when there isn't enough room, for full-screen apps and while an auto-hide taskbar is hidden."/>
+                    <StackPanel DataContext="{Binding Settings}">
+                        <CheckBox Content="Show live stats on the taskbar" IsChecked="{Binding TaskbarStripEnabled}"/>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Layout" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="StripModeCombo" Grid.Column="1" SelectedItem="{Binding TaskbarStripMode}" AutomationProperties.Name="Taskbar strip layout"
+                                      ToolTip="Compact: one line of values. Expanded: a label above each value (needs more room; falls back to compact)."/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Claude usage on the strip" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="StripUsageCombo" Grid.Column="1" DisplayMemberPath="Label" SelectionChanged="StripUsage_Changed"
+                                      AutomationProperties.Name="Claude usage on the taskbar strip"
+                                      ToolTip="Which usage window the strip shows. The popup and dashboard always show both, with reset times."/>
+                        </Grid>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Strip.StatusText}" Style="{StaticResource SD.Muted}" Margin="0,6,0,0"/>
+                    <TextBlock Text="Items (order and visibility)" Style="{StaticResource SD.CardTitle}" FontSize="13" Margin="0,14,0,4"/>
+                    <ItemsControl ItemsSource="{Binding StripItems}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <CheckBox Content="{Binding Title}" IsChecked="{Binding Visible}" Margin="0" Click="StripItemVisibility_Click"/>
+                                    <Button Grid.Column="1" Style="{StaticResource SD.SubtleButton}" ToolTip="Move left" AutomationProperties.Name="Move left"
+                                            Command="{Binding DataContext.MoveStripItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding Id, StringFormat='{}{0}:up'}">
+                                        <TextBlock Text="&#xE70E;" Style="{StaticResource SD.Icon}" FontSize="12"/>
+                                    </Button>
+                                    <Button Grid.Column="2" Style="{StaticResource SD.SubtleButton}" ToolTip="Move right" AutomationProperties.Name="Move right"
+                                            Command="{Binding DataContext.MoveStripItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding Id, StringFormat='{}{0}:down'}">
+                                        <TextBlock Text="&#xE70D;" Style="{StaticResource SD.Icon}" FontSize="12"/>
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
             <!-- HRM -->
             <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
                 <StackPanel DataContext="{Binding Settings}">

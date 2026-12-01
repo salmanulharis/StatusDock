@@ -86,6 +86,86 @@ public class SessionTrackerTests
     }
 
     [Fact]
+    public void Background_tasks_update_on_any_hook_and_clear_when_the_session_ends()
+    {
+        Hook("a", "UserPromptSubmit");
+        Hook("a", "Stop", bg: ["running", "running"]);
+        Assert.Equal(2, S("a").BackgroundRunning);
+        Hook("a", "Notification", notif: "idle_prompt", bg: ["completed", "running"]); // a later event reports progress
+        Assert.Equal(1, S("a").BackgroundRunning);
+        Assert.NotNull(S("a").BackgroundUpdatedAt);
+        Hook("a", "SubagentStart");
+        Hook("a", "SessionEnd");
+        Assert.Equal(0, S("a").BackgroundRunning);
+        Assert.Equal(0, S("a").BackgroundWork);
+    }
+
+    [Fact]
+    public void Background_task_without_a_status_is_not_assumed_running()
+    {
+        Hook("a", "UserPromptSubmit");
+        Hook("a", "Stop", bg: [null, "completed", "pending"]);
+        Assert.Equal(1, S("a").BackgroundRunning);
+    }
+
+    [Fact]
+    public void Background_tasks_are_cleared_when_the_process_dies()
+    {
+        Hook("a", "Stop", bg: ["running"], pid: 77);
+        _t.CheckLiveness(_ => false);
+        Assert.Equal(SessionState.Disconnected, S("a").State);
+        Assert.Equal(0, S("a").BackgroundRunning);
+    }
+
+    [Fact]
+    public void Cli_busy_session_shows_current_activity_time_not_its_start_time()
+    {
+        var busy = new[] { new AgentEntry("b", 1, @"C:\work\b", "interactive", T0, "b-1", "busy", null, null) };
+        _t.ApplyAgentsSnapshot(busy, _ => true);
+        _clock.Advance(TimeSpan.FromHours(2));
+        _t.ApplyAgentsSnapshot(busy, _ => true);
+        Assert.Equal(_clock.Now, S("b").LastActivityAt);
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var idle = new[] { new AgentEntry("b", 1, @"C:\work\b", "interactive", T0, "b-1", "idle", null, null) };
+        _t.ApplyAgentsSnapshot(idle, _ => true);
+        var endedAt = _clock.Now;
+        _clock.Advance(TimeSpan.FromMinutes(30));
+        _t.ApplyAgentsSnapshot(idle, _ => true);
+        Assert.Equal(endedAt, S("b").LastActivityAt); // idle polls don't count as activity
+    }
+
+    [Fact]
+    public void Open_but_idle_session_is_idle_not_running()
+    {
+        _t.ApplyAgentsSnapshot([new AgentEntry("o", 1, @"C:\work\o", "interactive", T0, "o-1", "idle", null, null)], _ => true);
+        Assert.Equal(SessionState.Idle, S("o").State);
+    }
+
+    [Fact]
+    public void Unrecognised_or_missing_cli_status_becomes_unknown_instead_of_keeping_a_stale_state()
+    {
+        _t.ApplyAgentsSnapshot([new AgentEntry("u", 1, @"C:\work\u", null, null, null, "busy", null, null)], _ => true);
+        Assert.Equal(SessionState.Running, S("u").State);
+        _t.ApplyAgentsSnapshot([new AgentEntry("u", 1, @"C:\work\u", null, null, null, "compacting-something-new", null, null)], _ => true);
+        Assert.Equal(SessionState.Unknown, S("u").State);
+        Assert.Contains("compacting", S("u").Detail);
+        _t.ApplyAgentsSnapshot([new AgentEntry("u", 1, @"C:\work\u", null, null, null, null, null, null)], _ => true);
+        Assert.Equal(SessionState.Unknown, S("u").State);
+        _t.ApplyAgentsSnapshot([new AgentEntry("u", 1, @"C:\work\u", null, null, null, "idle", null, null)], _ => true);
+        Assert.Equal(SessionState.Idle, S("u").State);
+    }
+
+    [Fact]
+    public void Unrecognised_cli_status_does_not_override_a_hook_event_state()
+    {
+        Hook("h", "UserPromptSubmit");
+        Hook("h", "PermissionRequest", tool: "Bash");
+        _t.ApplyAgentsSnapshot([new AgentEntry("h", 1, @"C:\work\alpha", null, null, null, "something-else", null, null)], _ => true);
+        Assert.Equal(SessionState.Waiting, S("h").State);
+    }
+
+    [Fact]
     public void StopFailure_is_an_event_based_interrupt()
     {
         Hook("a", "UserPromptSubmit");

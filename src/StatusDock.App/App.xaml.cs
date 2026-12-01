@@ -23,27 +23,39 @@ public partial class App : Application
     private MainViewModel _vm = null!;
     private PopupWindow _popup = null!;
     private DashboardWindow? _dashboard;
+    private TaskbarStripWindow _strip = null!;
+    private bool _stripRunning;
     private DispatcherTimer _uiTimer = null!;
     private DispatcherTimer _hoverTimer = null!;
     private int _refreshQueued;
     private DateTime _lastTrayUpdate = DateTime.MinValue;
 
-    public App(SingleInstance instance, bool background)
+    private readonly Core.Runtime.RuntimeProfile _profile;
+
+    public App(SingleInstance instance, bool background, Core.Runtime.RuntimeProfile profile)
     {
         _instance = instance;
         _background = background;
+        _profile = profile;
     }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        var log = new FileLog(AppPaths.Default.LogsDir);
+        var log = new FileLog(_profile.Paths.LogsDir);
         HookCrashHandlers(log);
 
-        _host = new AppHost(AppPaths.Default, log);
+        _host = new AppHost(_profile, log);
         ThemeService.Initialize(_host.Settings.Theme);
 
         _vm = new MainViewModel(_host, Navigate);
+        _vm.ConfirmIntegrationChange = preview =>
+        {
+            var dlg = new IntegrationPreviewWindow(preview);
+            if (_dashboard is { IsVisible: true }) dlg.Owner = _dashboard;
+            else dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            return dlg.ShowDialog() == true;
+        };
         _popup = new PopupWindow { DataContext = _vm };
         _popup.Opened += () => { _host.RequestCliRefresh(); RefreshNow(); };
 
@@ -51,14 +63,18 @@ public partial class App : Application
         _renderer = new TrayIconRenderer();
         _host.Notifier = new NotificationService(_tray, () => _host.Settings, log);
         WireTray();
+        CreateStrip();
 
         _host.StateChanged += QueueRefresh;
         ThemeService.Changed += () => { _lastTrayUpdate = DateTime.MinValue; UpdateTray(); };
         _host.Start();
 
-        try { AutoStart.Refresh(_host.Settings.LaunchAtStartup); } catch (Exception ex) { log.Warn("Autostart", ex); }
-        // If StatusDock crashes after running ≥60 s, Windows restarts it (in the background).
-        NativeMethods.RegisterApplicationRestart("--background", 0);
+        if (_profile.AllowAutostart)
+        {
+            try { AutoStart.Refresh(_host.Settings.LaunchAtStartup); } catch (Exception ex) { log.Warn("Autostart", ex); }
+            // If StatusDock crashes after running ≥60 s, Windows restarts it (in the background).
+            NativeMethods.RegisterApplicationRestart("--background", 0);
+        }
 
         _uiTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         _uiTimer.Tick += (_, _) => OnUiTick();
@@ -103,11 +119,40 @@ public partial class App : Application
         _tray.BalloonClicked += () => Navigate(_host.Notifier?.LastNavigateTo ?? "overview");
     }
 
+    // ------------------------------------------------------------------ taskbar strip
+
+    private void CreateStrip()
+    {
+        _strip = new TaskbarStripWindow(_vm, () => _host.Settings.TaskbarStripEnabled) { Log = _host.Log.Info };
+        _strip.HoverOpen += () =>
+        {
+            if (_host.Settings.HoverOpensPopup && !_popup.IsOpen) _popup.ShowAt(_strip.ContentRect, pinned: false);
+        };
+        _strip.Clicked += () =>
+        {
+            if (_popup.IsOpen && _popup.IsPinned) _popup.HideAnimated();
+            else _popup.ShowAt(_strip.ContentRect, pinned: true);
+        };
+        _strip.RightClicked += ShowContextMenu;
+        _stripRunning = _host.Settings.TaskbarStripEnabled;
+        if (_stripRunning) _strip.Start();
+    }
+
+    /// <summary>Follows the setting without a restart.</summary>
+    private void SyncStripEnabled()
+    {
+        var want = _host.Settings.TaskbarStripEnabled;
+        if (want == _stripRunning) return;
+        _stripRunning = want;
+        if (want) _strip.Start(); else _strip.Stop();
+    }
+
     private void OpenPopupFromHover()
     {
         // Only open if the pointer is still on the icon (avoid opening after a quick pass-through).
+        // Tolerance of one icon cell: for icons in the ^ overflow flyout Windows can report the rect one row off.
         NativeMethods.GetCursorPos(out var pt);
-        if (_tray.GetIconRect() is { } r && !r.Contains(pt, 6)) return;
+        if (_tray.GetIconRect() is { } r && !r.Contains(pt, Math.Max(6, Math.Max(r.Width, r.Height)))) return;
         _popup.ShowAt(_tray.GetIconRect, pinned: false);
     }
 
@@ -127,6 +172,11 @@ public partial class App : Application
         menu.Items.Add(new Separator());
         Add("Connections", () => Navigate("connections"));
         Add("Settings", () => Navigate("settings"));
+        Add(_host.Settings.TaskbarStripEnabled ? "Hide taskbar strip" : "Show taskbar strip", () =>
+        {
+            _host.UpdateSettings(s => s.TaskbarStripEnabled = !s.TaskbarStripEnabled);
+            SyncStripEnabled();
+        });
         menu.Items.Add(new Separator());
         Add("Exit StatusDock", ExitApp);
         NativeMethods.SetForegroundWindow(_tray.Handle);
@@ -147,11 +197,11 @@ public partial class App : Application
                 : p.Running > 0 ? System.Windows.Media.Color.FromRgb(0x22, 0xC5, 0x5E) : null,
             showProgress && hrm.Health.Status == Core.Providers.ProviderStatus.Error);
 
-        var tip = new StringBuilder("StatusDock");
+        var tip = new StringBuilder(_host.IsDemo ? "StatusDock (demo data)" : "StatusDock");
         if (hrm.HasData) tip.Append($"\n{hrm.StatusText} · {hrm.WorkedText} {hrm.TargetText}");
         if (_vm.Usage.FiveHour.HasValue || _vm.Usage.Weekly.HasValue)
             tip.Append($"\nClaude 5h {_vm.Usage.FiveHour.PercentText} · week {_vm.Usage.Weekly.PercentText}");
-        if (p.Running + p.Waiting > 0) tip.Append($"\n{p.Running} running · {p.Waiting} waiting");
+        if (p.Running + p.Waiting > 0) tip.Append($"\n{p.Running} {p.RunningLabel} · {p.Waiting} waiting");
 
         var icon = _renderer.Render(state);
         _tray.Update(icon, tip.ToString(), richPopup: _host.Settings.HoverOpensPopup);
@@ -193,8 +243,11 @@ public partial class App : Application
         var visible = _popup.IsOpen || (_dashboard?.IsVisible ?? false);
         _host.UiVisible = visible;
         _tick++;
-        // Live counters tick every second while visible; otherwise the tray refreshes every 30 s.
-        if (visible || _tick % 30 == 0) RefreshNow();
+        SyncStripEnabled();
+        // Live counters tick every second while a window is open; the taskbar strip (always visible) refreshes every
+        // 5 s — state changes from hooks/HRM refresh it immediately anyway; otherwise the tray refreshes every 30 s.
+        var stripShown = _stripRunning && _strip.IsVisible;
+        if (visible || _tick % 30 == 0 || (stripShown && _tick % 5 == 0)) RefreshNow();
         // Background-only: hand unused pages back to Windows shortly after windows close, then every 10 minutes.
         if (visible) _hiddenTicks = 0;
         else if (++_hiddenTicks is 5 or 600) TrimMemory();
@@ -209,6 +262,7 @@ public partial class App : Application
         if (_dashboard is null)
         {
             _dashboard = new DashboardWindow(_vm, CreatePage);
+            if (_host.IsDemo) _dashboard.Title = "StatusDock (demo data)";
             _dashboard.IsVisibleChanged += (_, _) => { if (_dashboard.IsVisible) _host.RequestCliRefresh(); };
         }
         _dashboard.Navigate(page);
@@ -234,6 +288,7 @@ public partial class App : Application
     private void ExitApp()
     {
         _uiTimer.Stop();
+        _strip?.Close();
         _popup.Close();
         _dashboard?.Hide();
         Shutdown();

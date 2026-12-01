@@ -34,6 +34,7 @@ public sealed partial class MainViewModel : ObservableObject
         _navigate = navigate;
         Projects = new ProjectsViewModel(path => EditorLauncher.Open(path, _host.Settings.Editor, _host.Log));
         RebuildWidgets();
+        RebuildStripItems();
     }
 
     public AppSettings Settings => _host.Settings;
@@ -41,6 +42,9 @@ public sealed partial class MainViewModel : ObservableObject
     public UsageViewModel Usage { get; } = new();
     public ProjectsViewModel Projects { get; }
     public ObservableCollection<WidgetViewModel> Widgets { get; } = [];
+    public TaskbarStripViewModel Strip { get; } = new();
+    public ObservableCollection<WidgetViewModel> StripItems { get; } = [];
+    public IReadOnlyList<StripMode> StripModes { get; } = Enum.GetValues<StripMode>();
     public ObservableCollection<ConnectionRow> Connections { get; } = [];
     public string Version => AppHost.AppVersion;
     public string DataFolder => _host.Paths.Root;
@@ -67,6 +71,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _hrmMessage = "";
     [ObservableProperty] private bool _hrmBusy;
     [ObservableProperty] private bool _showSetup;
+    [ObservableProperty] private bool _showTaskbarHint;
     [ObservableProperty] private string _updateText = "";
 
     // ------------------------------------------------------------------ refresh
@@ -82,11 +87,16 @@ public sealed partial class MainViewModel : ObservableObject
             try { _integration = _host.IntegrationStatus(); } catch { _integration = null; }
             _integrationCheckedAt = now;
             HrmHasKey = _host.HrmHasKey;
+            // Shown until dismissed, and hidden automatically once the user has put the icon on the taskbar.
+            ShowTaskbarHint = !s.TaskbarHintDismissed && TrayVisibility.IsIconOnTaskbar() != true;
         }
         var installed = _integration?.HooksInstalled == true;
 
         Hrm.Update(_host.Hrm, s.HrmEnabled && HrmHasKey, s.HrmTargetMinutes, now);
-        Usage.Update(_host.Usage, _host.Tracker.Sessions, installed || _integration?.StatusLine is StatusLineMode.Ours or StatusLineMode.OursChained, now);
+        var statusLineInstalled = _integration?.StatusLine is StatusLineMode.Ours or StatusLineMode.OursChained;
+        var hooksWithoutStatusLine = statusLineInstalled && _host.LastHookAt is { } lh && now - lh < TimeSpan.FromHours(12)
+                                     && _host.LastStatusLineAt is null;
+        Usage.Update(_host.Usage, _host.Tracker.Sessions, installed || statusLineInstalled, now, hooksWithoutStatusLine);
 
         var cli = _host.Cli;
         var projectsHealth = cli.Selected is null && cli.LastError is not null && _host.LastHookAt is null
@@ -96,7 +106,7 @@ public sealed partial class MainViewModel : ObservableObject
         var src = installed
             ? $"Live events from Claude Code hooks, reconciled with 'claude agents'{(cli.LastSuccessAt is { } t ? $" ({TimeFormat.Ago(t, now)})" : "")}."
             : "Using 'claude agents' only — enable the Claude Code integration in Connections for immediate updates and waiting/permission detection.";
-        Projects.Update(_host.Tracker, now, s.RespondedShownAsIdleAfterMinutes, src, projectsHealth);
+        Projects.Update(_host.Tracker, now, s.RespondedShownAsIdleAfterMinutes, src, projectsHealth, installed);
 
         // Connections
         ClaudeSettingsPath = _host.Integration.SettingsPath;
@@ -133,9 +143,54 @@ public sealed partial class MainViewModel : ObservableObject
         else { OverallText = "Partially connected"; OverallBrush = Palette.Accent; }
 
         ShowSetup = !installed || !HrmHasKey;
+        if (_host.IsDemo)
+        {
+            // Unmistakable: everything shown is invented demo data from an isolated instance.
+            OverallText = "Demo data (isolated)";
+            OverallBrush = Palette.Waiting;
+            ShowSetup = false;
+        }
+        Strip.Update(s, Hrm, Usage, Projects, s.HrmEnabled && HrmHasKey);
     }
 
     public void InvalidateIntegration() => _integration = null;
+
+    public void RebuildStripItems()
+    {
+        StripItems.Clear();
+        foreach (var w in _host.Settings.TaskbarStripItems)
+            StripItems.Add(new WidgetViewModel(w.Id, w.Id switch
+            {
+                "hrm" => "Attendance: on/off shift and time worked today",
+                "claude-5h" => "Claude 5-hour usage",
+                "sessions" => "Claude Code sessions working (and waiting for you)",
+                "claude-week" => "Claude weekly usage",
+                _ => w.Id,
+            }) { Visible = w.Visible });
+    }
+
+    [RelayCommand]
+    private void MoveStripItem(string arg)
+    {
+        var parts = arg.Split(':');
+        if (parts.Length != 2) return;
+        var list = _host.Settings.TaskbarStripItems;
+        var i = list.FindIndex(w => w.Id == parts[0]);
+        var j = parts[1] == "up" ? i - 1 : i + 1;
+        if (i < 0 || j < 0 || j >= list.Count) return;
+        (list[i], list[j]) = (list[j], list[i]);
+        _host.SaveSettings();
+        RebuildStripItems();
+        Refresh();
+    }
+
+    public void SaveStripVisibility()
+    {
+        foreach (var w in StripItems)
+            if (_host.Settings.TaskbarStripItems.FirstOrDefault(x => x.Id == w.Id) is { } s) s.Visible = w.Visible;
+        _host.SaveSettings();
+        Refresh();
+    }
 
     public void RebuildWidgets()
     {
@@ -154,6 +209,16 @@ public sealed partial class MainViewModel : ObservableObject
 
     [RelayCommand] private void Navigate(string page) => _navigate(page);
 
+    [RelayCommand] private static void OpenTaskbarSettings() => TrayVisibility.OpenTaskbarSettings();
+
+    [RelayCommand]
+    private void DismissTaskbarHint()
+    {
+        _host.Settings.TaskbarHintDismissed = true;
+        _host.SaveSettings();
+        ShowTaskbarHint = false;
+    }
+
     [RelayCommand]
     private void RefreshAll()
     {
@@ -163,10 +228,26 @@ public sealed partial class MainViewModel : ObservableObject
         Refresh();
     }
 
+    /// <summary>Shows the exact planned change and returns true only if the user confirms. Set by the app shell.</summary>
+    public Func<IntegrationPreview, bool>? ConfirmIntegrationChange { get; set; }
+
     [RelayCommand]
     private void EnableClaudeIntegration()
     {
-        var r = _host.InstallIntegration();
+        // 1. Compute the change without writing anything.
+        var preview = _host.PreviewIntegration();
+        if (!preview.Success) { IntegrationMessage = "Not changed: " + preview.Message; return; }
+        if (!preview.Changed) { IntegrationMessage = "Already enabled — nothing to change."; InvalidateIntegration(); Refresh(); return; }
+
+        // 2. Show it; Cancel (or no confirmation UI) leaves every file untouched.
+        if (ConfirmIntegrationChange?.Invoke(preview) != true)
+        {
+            IntegrationMessage = "Cancelled — nothing was changed.";
+            return;
+        }
+
+        // 3. Apply exactly what was reviewed (refused if settings.json changed in the meantime).
+        var r = _host.InstallIntegration(preview.OriginalHash);
         IntegrationMessage = r.Success
             ? r.Changed ? $"{r.Message} Backup: {r.BackupPath ?? "(new file)"}. New Claude Code sessions pick this up automatically; already-open sessions may need a restart."
                         : r.Message

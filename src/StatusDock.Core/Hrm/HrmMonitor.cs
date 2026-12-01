@@ -51,13 +51,51 @@ public sealed class HrmMonitor
     public bool IsStale => LastSuccessAt is null || _clock.Now - LastSuccessAt > StaleAfter;
     public TimeSpan NextDelay { get; private set; } = TimeSpan.Zero;
 
+    /// <summary>Full 14-day history is re-fetched at most this often; each normal refresh asks for today only.</summary>
+    public TimeSpan HistoryInterval { get; set; } = TimeSpan.FromMinutes(30);
+    /// <summary>When the key lacked attendance.punches.read, ask again after this long (the user may add the scope).</summary>
+    public TimeSpan PunchesRetryAfter { get; set; } = TimeSpan.FromHours(6);
+    private DateTimeOffset? _historyFetchedAt;
+    private DateOnly _historyFetchedFor;
+    private DateTimeOffset? _punchesDeniedAt;
+
     public AttendanceView View()
     {
-        // Cached data from a previous day must never be presented as today's attendance.
+        // Cached data from a previous day must never be presented as today's attendance — except an overnight shift
+        // that is still open (punched in yesterday, not yet out), which HRM keeps on yesterday's record.
         var today = AttendanceCalculator.CompanyToday(_clock.Now, CompanyOffset);
-        if (Today is not null && Today.LocalDate != today)
+        if (Today is not null && Today.LocalDate != today && !IsOpenOvernightShift(Today, today))
             return AttendanceCalculator.Compute(null, null, null, TargetMinutes, _clock.Now);
         return AttendanceCalculator.Compute(Today, Status, TodaysPunches, TargetMinutes, _clock.Now);
+    }
+
+    private static bool IsOpenOvernightShift(HrmAttendanceDay d, DateOnly today) =>
+        d.IsOnShift && d.ActiveInAt is not null && d.LocalDate == today.AddDays(-1);
+
+    /// <summary>Forget everything learned from the previous key (called when a key is connected or removed).</summary>
+    public void ResetForNewKey(bool clearData)
+    {
+        PunchesAvailable = null;
+        _punchesDeniedAt = null;
+        _authExpiredNotified = _syncFailNotified = false;
+        _backoff.Reset();
+        _historyFetchedAt = null;
+        if (clearData)
+        {
+            Status = null; Today = null; History = []; TodaysPunches = null;
+            LastSuccessAt = null; LastErrorKind = HrmErrorKind.None; LastError = null;
+            _firedToday.Clear();
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Network came back: retry promptly instead of waiting out the backoff.</summary>
+    public bool OnNetworkRestored()
+    {
+        if (LastErrorKind is not (HrmErrorKind.Network or HrmErrorKind.Server)) return false;
+        _backoff.Reset();
+        NextDelay = TimeSpan.Zero;
+        return true;
     }
 
     public async Task RefreshAsync(CancellationToken ct)
@@ -92,28 +130,43 @@ public sealed class HrmMonitor
             var status = await client.GetStatusAsync(ct);
             CompanyOffset = status.LastPunchTime?.Offset ?? CompanyOffset;
             var today = AttendanceCalculator.CompanyToday(_clock.Now, CompanyOffset);
-            var days = await client.GetAttendanceAsync(today.AddDays(-13), today, ct);
+
+            // Full history only every HistoryInterval (or on a new day); otherwise just yesterday+today, which is
+            // enough for live values and for an overnight shift that started yesterday.
+            var needHistory = _historyFetchedAt is null || _clock.Now - _historyFetchedAt >= HistoryInterval || _historyFetchedFor != today;
+            var days = await client.GetAttendanceAsync(needHistory ? today.AddDays(-13) : today.AddDays(-1), today, ct);
             CompanyOffset ??= days.Select(d => d.FirstInAt?.Offset).FirstOrDefault(o => o is not null);
             today = AttendanceCalculator.CompanyToday(_clock.Now, CompanyOffset);
+            if (needHistory) { _historyFetchedAt = _clock.Now; _historyFetchedFor = today; }
 
             IReadOnlyList<HrmPunch>? punches = null;
+            if (PunchesAvailable == false && _punchesDeniedAt is { } denied && _clock.Now - denied >= PunchesRetryAfter)
+                PunchesAvailable = null; // the scope may have been added to the key since
             if (PunchesAvailable != false)
             {
                 try
                 {
-                    punches = await client.GetPunchesAsync(today, today, ct);
+                    punches = await client.GetPunchesAsync(today.AddDays(-1), today, ct);
                     PunchesAvailable = true;
+                    _punchesDeniedAt = null;
                 }
                 catch (HrmException ex) when (ex.Kind == HrmErrorKind.Forbidden)
                 {
-                    PunchesAvailable = false; // optional scope not granted — stop asking
+                    PunchesAvailable = false; // optional scope not granted — stop asking for a while
+                    _punchesDeniedAt = _clock.Now;
                 }
             }
 
             Status = status;
-            Today = days.LastOrDefault(d => d.LocalDate == today);
-            History = days;
-            TodaysPunches = punches?.Where(p => p.LocalDate == today || p.LocalDate == default).ToList();
+            var current = days.LastOrDefault(d => d.LocalDate == today);
+            // Overnight shift: still punched in on yesterday's record and nothing recorded for today yet.
+            if (current is null && days.LastOrDefault(d => d.LocalDate == today.AddDays(-1)) is { } y && IsOpenOvernightShift(y, today))
+                current = y;
+            Today = current;
+            History = needHistory
+                ? days
+                : History.Where(d => days.All(n => n.LocalDate != d.LocalDate)).Concat(days).OrderBy(d => d.LocalDate).ToList();
+            TodaysPunches = punches?.Where(p => p.LocalDate == (current?.LocalDate ?? today) || p.LocalDate == default).ToList();
             LastSuccessAt = _clock.Now;
             LastErrorKind = HrmErrorKind.None;
             LastError = null;
@@ -134,13 +187,17 @@ public sealed class HrmMonitor
         {
             LastErrorKind = ex.Kind;
             LastError = ex.Message;
-            if (ex.Kind == HrmErrorKind.Unauthorized)
+            if (ex.Kind is HrmErrorKind.Unauthorized or HrmErrorKind.Forbidden)
             {
-                NextDelay = TimeSpan.FromMinutes(30); // don't hammer with a revoked key
+                // Retrying can't fix a revoked key or a missing scope: check rarely and tell the user once.
+                NextDelay = TimeSpan.FromMinutes(30);
                 if (!_authExpiredNotified)
                 {
                     _authExpiredNotified = true;
-                    Raise(HrmEventKind.AuthExpired, "HRM connection expired or the API key was revoked. Reconnect in StatusDock.", "auth");
+                    Raise(HrmEventKind.AuthExpired, ex.Kind == HrmErrorKind.Unauthorized
+                        ? "HRM rejected the API key (expired, revoked or invalid). Reconnect in StatusDock › Connections."
+                        : "The HRM API key is missing the attendance.read permission. Create a key with attendance.read and reconnect.",
+                        "auth");
                 }
             }
             else

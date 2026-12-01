@@ -7,7 +7,9 @@ namespace StatusDock.Core.Hrm;
 
 /// <summary>
 /// Read-only client for the HRM public REST API (<c>{origin}/api/v1</c>) using a personal API key
-/// (<c>Authorization: Bearer hrm_&lt;prefix&gt;_&lt;secret&gt;</c>). Only GET requests exist in this class by design.
+/// (<c>Authorization: Bearer hrm_&lt;prefix&gt;_&lt;secret&gt;</c>). Only GET requests exist in this class by design,
+/// and only the three self-service endpoints (<see cref="AllowedPaths"/>): it can never read other employees'
+/// or team data (e.g. /teams/attendance), even if the key would allow it.
 /// </summary>
 public sealed class HrmClient
 {
@@ -34,8 +36,13 @@ public sealed class HrmClient
     public async Task<IReadOnlyList<HrmPunch>> GetPunchesAsync(DateOnly from, DateOnly to, CancellationToken ct) =>
         HrmPunch.ParseList(await GetJsonAsync($"attendance/punches?from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}", ct));
 
+    /// <summary>The only HRM endpoints StatusDock calls — all "personal (self only)" per the HRM API reference.</summary>
+    public static readonly IReadOnlyList<string> AllowedPaths = ["me/status", "attendance", "attendance/punches"];
+
     private async Task<JsonNode?> GetJsonAsync(string relative, CancellationToken ct)
     {
+        if (!AllowedPaths.Contains(relative.Split('?')[0]))
+            throw new InvalidOperationException("StatusDock only reads the user's own attendance."); // defence in depth
         var key = _apiKey();
         if (string.IsNullOrWhiteSpace(key))
             throw new HrmException(HrmErrorKind.NotConfigured, "No HRM API key configured.");
@@ -66,6 +73,10 @@ public sealed class HrmClient
                     throw new HrmException(HrmErrorKind.Unauthorized, "HRM rejected the API key (invalid or revoked).");
                 case HttpStatusCode.Forbidden:
                     throw new HrmException(HrmErrorKind.Forbidden, $"HRM denied '{relative.Split('?')[0]}': the key is missing a scope or permission.");
+                case HttpStatusCode.TooManyRequests:
+                    throw new HrmException(HrmErrorKind.Server, "HRM is rate-limiting requests; retrying later.");
+                case HttpStatusCode.NotFound:
+                    throw new HrmException(HrmErrorKind.BadResponse, $"HRM has no '{relative.Split('?')[0]}' endpoint at this address (check the HRM address).");
             }
             if ((int)resp.StatusCode >= 500)
                 throw new HrmException(HrmErrorKind.Server, $"HRM server error ({(int)resp.StatusCode}).");

@@ -25,9 +25,21 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty] private string _lastActivity = "";
     [ObservableProperty] private string _duration = "";
     [ObservableProperty] private string _background = "";
+    [ObservableProperty] private int _backgroundCount;
+    [ObservableProperty] private string _backgroundBadge = "";
+    [ObservableProperty] private string _backgroundTooltip = "";
     [ObservableProperty] private bool _isLive;
     [ObservableProperty] private string _directory = "";
     public SessionState State { get; private set; }
+    /// <summary>Short lowercase category used for project summaries ("running", "busy", "idle"…).</summary>
+    public string SummaryKey { get; private set; } = "unknown";
+    /// <summary>Priority of this session's displayed state when choosing the project's dot colour.</summary>
+    public int DisplayRank { get; private set; }
+    public bool IsBackgroundSession { get; private set; }
+
+    public const string BusyTooltip =
+        "Claude Code reports a turn in progress for this session. Without the Claude Code integration (hooks), " +
+        "StatusDock can't tell whether Claude is working or waiting for your approval.";
 
     public void Update(SessionInfo s, DateTimeOffset now, int respondedAsIdleMinutes)
     {
@@ -35,16 +47,49 @@ public sealed partial class SessionViewModel : ObservableObject
         Title = s.Name ?? $"Session {s.SessionId[..Math.Min(8, s.SessionId.Length)]}";
         var displayIdle = s.State is SessionState.Responded or SessionState.Completed
                           && now - s.StateSince > TimeSpan.FromMinutes(respondedAsIdleMinutes);
-        StateText = displayIdle ? $"Idle · {StateLabel(s.State).ToLowerInvariant()} {TimeFormat.Ago(s.StateSince, now)}" : StateLabel(s.State);
+        // "busy" from the session list alone proves a turn is in progress, not that Claude is actively working:
+        // a permission prompt also counts as busy there. Say only what the evidence supports.
+        var busyOnly = s.State == SessionState.Running && s.Basis == StateBasis.Reconciled && s.HookEvents == 0;
+        StateText = displayIdle ? $"Idle · {StateLabel(s.State).ToLowerInvariant()} {TimeFormat.Ago(s.StateSince, now)}"
+                  : busyOnly ? "Busy"
+                  : StateLabel(s.State);
         StateBrush = displayIdle ? Palette.Idle : Palette.For(s.State);
+        SummaryKey = displayIdle ? "idle" : busyOnly ? "busy" : StateLabel(s.State).ToLowerInvariant() switch
+        {
+            "waiting for you" => "waiting",
+            var k => k,
+        };
+        DisplayRank = displayIdle ? 3 : s.State switch
+        {
+            SessionState.Waiting => 9,
+            SessionState.Running => 8,
+            SessionState.Interrupted => 7,
+            SessionState.Responded => 6,
+            SessionState.Completed => 5,
+            SessionState.Idle => 3,
+            SessionState.Unknown => 2,
+            _ => 1,
+        };
         (BasisText, BasisTooltip) = s.Basis switch
         {
             StateBasis.Inferred => ("~", "Inferred from other signals — not confirmed by an explicit event."),
             StateBasis.Restored => ("?", "Restored after StatusDock restarted — awaiting confirmation."),
-            StateBasis.Reconciled => ("", "Confirmed by Claude Code's session list ('claude agents')."),
+            _ when busyOnly => ("", BusyTooltip),
+            StateBasis.Reconciled => ("", "Reported by Claude Code's session list ('claude agents')."),
             _ => ("", "Confirmed by a Claude Code hook event."),
         };
-        Detail = s.Detail ?? (s.State == SessionState.Running && s.LastTool is not null ? $"Last tool: {s.LastTool}" : "");
+        Detail = s.Detail ?? (busyOnly ? "Turn in progress — working or waiting for approval (enable hooks to tell which)"
+                 : s.State == SessionState.Running && s.LastTool is not null ? $"Last tool: {s.LastTool}" : "");
+        IsBackgroundSession = s.IsBackgroundSession && s.IsLive;
+        BackgroundCount = s.IsLive ? s.BackgroundWork : 0;
+        var badge = new List<string>();
+        if (s.BackgroundRunning > 0) badge.Add($"{s.BackgroundRunning} background task{(s.BackgroundRunning == 1 ? "" : "s")}");
+        if (s.ActiveSubagents.Count > 0) badge.Add($"{s.ActiveSubagents.Count} subagent{(s.ActiveSubagents.Count == 1 ? "" : "s")}");
+        BackgroundBadge = BackgroundCount > 0 ? string.Join(" · ", badge) : IsBackgroundSession ? "background session" : "";
+        BackgroundTooltip = BackgroundCount > 0
+            ? $"Running in the background, as last reported by Claude Code{(s.BackgroundUpdatedAt is { } bu ? $" {TimeFormat.Ago(bu, now)}" : "")}. " +
+              "Updated by every hook event; cleared when the session ends."
+            : IsBackgroundSession ? "This session was started as a background agent." : "";
         var parts = new List<string>();
         if (s.Model is not null) parts.Add(s.Model);
         if (s.ContextPercent is { } c) parts.Add($"context {c:0}%");
@@ -53,11 +98,7 @@ public sealed partial class SessionViewModel : ObservableObject
         Meta = string.Join(" · ", parts);
         LastActivity = TimeFormat.Ago(s.LastActivityAt, now);
         Duration = s.StartedAt is { } st ? TimeFormat.Duration((s.EndedAt ?? now) - st) : "";
-        var bg = new List<string>();
-        if (s.BackgroundRunning > 0) bg.Add($"{s.BackgroundRunning} background task(s)");
-        if (s.ActiveSubagents.Count > 0) bg.Add($"{s.ActiveSubagents.Count} subagent(s) running");
-        if (s.TasksCreated > 0) bg.Add($"tasks {s.TasksCompleted}/{s.TasksCreated} done");
-        Background = string.Join(" · ", bg);
+        Background = s.TasksCreated > 0 ? $"tasks {s.TasksCompleted}/{s.TasksCreated} done" : "";
         IsLive = s.IsLive;
         Directory = s.Cwd ?? s.ProjectDir;
     }
@@ -94,6 +135,8 @@ public sealed partial class ProjectViewModel : ObservableObject
     [ObservableProperty] private string _lastActivity = "";
     [ObservableProperty] private bool _isExpanded;
     [ObservableProperty] private bool _isWorktreeGroup;
+    [ObservableProperty] private string _backgroundBadge = "";
+    public int BackgroundCount { get; private set; }
     public DateTimeOffset LastActivityAt { get; private set; }
     public int Urgency { get; private set; }
     public bool HasLive { get; private set; }
@@ -111,21 +154,7 @@ public sealed partial class ProjectViewModel : ObservableObject
         States.Clear();
         foreach (var s in p.Sessions) States.Add(s.State);
 
-        var counts = new List<string>();
-        void C(SessionState st, string label) { var n = p.Count(st); if (n > 0) counts.Add($"{n} {label}"); }
-        C(SessionState.Running, "running");
-        C(SessionState.Waiting, "waiting");
-        C(SessionState.Responded, "responded");
-        C(SessionState.Completed, "completed");
-        C(SessionState.Idle, "idle");
-        C(SessionState.Interrupted, "interrupted");
-        C(SessionState.Unknown, "unknown");
-        C(SessionState.Disconnected, "disconnected");
-        C(SessionState.Ended, "ended");
-        Summary = string.Join(" · ", counts);
-
         Urgency = p.Count(SessionState.Waiting) > 0 ? 3 : p.Count(SessionState.Running) > 0 ? 2 : HasLive ? 1 : 0;
-        StateBrush = Urgency switch { 3 => Palette.Waiting, 2 => Palette.Running, 1 => Palette.Responded, _ => Palette.Disconnected };
         SearchText = $"{p.Name} {p.Path} {string.Join(' ', p.Sessions.Select(s => s.Name))}";
 
         var ordered = p.Sessions.OrderByDescending(s => s.IsLive).ThenByDescending(s => s.LastActivityAt).ToList();
@@ -138,6 +167,17 @@ public sealed partial class ProjectViewModel : ObservableObject
             else if (Sessions.IndexOf(vm) != i) Sessions.Move(Sessions.IndexOf(vm), i);
             vm.Update(ordered[i], now, respondedAsIdle);
         }
+
+        // Summary and dot use the same displayed states as the session rows, so colours are consistent everywhere.
+        string[] order = ["waiting", "running", "busy", "responded", "completed", "interrupted", "idle", "unknown", "disconnected", "ended"];
+        Summary = string.Join(" · ", Sessions.GroupBy(v => v.SummaryKey)
+            .OrderBy(g => Array.IndexOf(order, g.Key) is var i && i < 0 ? 99 : i)
+            .Select(g => $"{g.Count()} {g.Key}"));
+        var top = Sessions.Where(v => v.IsLive).OrderByDescending(v => v.DisplayRank).FirstOrDefault();
+        StateBrush = top?.StateBrush ?? Palette.Disconnected;
+
+        BackgroundCount = Sessions.Sum(v => v.BackgroundCount) + Sessions.Count(v => v.IsBackgroundSession);
+        BackgroundBadge = BackgroundCount > 0 ? $"{BackgroundCount} background" : "";
     }
 }
 
@@ -159,7 +199,7 @@ public sealed partial class ProjectsViewModel : ObservableObject
     public ListCollectionView View { get; }
     public ObservableCollection<ActivityRow> Activity { get; } = [];
     public ObservableCollection<SessionViewModel> Attention { get; } = [];
-    public string[] StateFilters { get; } = ["All", "Active", "Running", "Waiting", "Responded", "Completed", "Idle", "Interrupted", "Disconnected"];
+    public string[] StateFilters { get; } = ["All", "Active", "Running", "Waiting", "Background", "Responded", "Completed", "Idle", "Interrupted", "Unknown", "Disconnected"];
     public string[] SortOptions { get; } = ["Most recent", "Needs attention", "Name"];
 
     [ObservableProperty] private string _search = "";
@@ -170,15 +210,26 @@ public sealed partial class ProjectsViewModel : ObservableObject
     [ObservableProperty] private int _waiting;
     [ObservableProperty] private int _responded;
     [ObservableProperty] private int _idle;
+    [ObservableProperty] private int _unknown;
+    [ObservableProperty] private int _background;
+    [ObservableProperty] private string _runningLabel = "running";
+    [ObservableProperty] private string _runningTooltip = "";
+    [ObservableProperty] private string _backgroundLabel = "background";
+    [ObservableProperty] private string _backgroundTooltip = "";
+    [ObservableProperty] private string _activityEmptyText = "";
     [ObservableProperty] private string _sourceText = "";
     [ObservableProperty] private bool _isEmpty = true;
     [ObservableProperty] private ProviderHealth _health = new(ProviderStatus.Connecting, "Starting");
+
+    /// <summary>Capitalised form of <see cref="RunningLabel"/> for tiles ("Running" or "Busy").</summary>
+    public string RunningTitle => RunningLabel == "busy" ? "Busy" : "Running";
+    partial void OnRunningLabelChanged(string value) => OnPropertyChanged(nameof(RunningTitle));
 
     partial void OnSearchChanged(string value) => View.Refresh();
     partial void OnStateFilterChanged(string value) => View.Refresh();
     partial void OnSortChanged(string value) => View.Refresh();
 
-    public void Update(SessionTracker t, DateTimeOffset now, int respondedAsIdle, string sourceText, ProviderHealth health)
+    public void Update(SessionTracker t, DateTimeOffset now, int respondedAsIdle, string sourceText, ProviderHealth health, bool hooksActive)
     {
         var projects = t.Projects;
         var keys = projects.Select(p => p.Key).ToHashSet();
@@ -195,8 +246,24 @@ public sealed partial class ProjectsViewModel : ObservableObject
         ActiveProjects = projects.Count(p => p.LiveSessions > 0);
         Running = sessions.Count(s => s.State == SessionState.Running);
         Waiting = sessions.Count(s => s.State == SessionState.Waiting);
-        Responded = sessions.Count(s => s.State is SessionState.Responded or SessionState.Completed);
-        Idle = sessions.Count(s => s.State == SessionState.Idle);
+        // Same rule as the session rows: a response older than the configured threshold is shown (and counted) as idle.
+        bool ShownIdle(SessionInfo s) => s.State is SessionState.Responded or SessionState.Completed
+                                         && now - s.StateSince > TimeSpan.FromMinutes(respondedAsIdle);
+        Responded = sessions.Count(s => s.IsLive && s.State is SessionState.Responded or SessionState.Completed && !ShownIdle(s));
+        Idle = sessions.Count(s => s.IsLive && (s.State == SessionState.Idle || ShownIdle(s)));
+        Unknown = sessions.Count(s => s.IsLive && s.State == SessionState.Unknown);
+        Background = sessions.Where(s => s.IsLive).Sum(s => s.BackgroundWork) + sessions.Count(s => s.IsLive && s.IsBackgroundSession);
+        var allRunningUnconfirmed = sessions.Where(s => s.State == SessionState.Running).All(s => s.HookEvents == 0 && s.Basis == StateBasis.Reconciled);
+        RunningLabel = Running > 0 && allRunningUnconfirmed ? "busy" : "running";
+        RunningTooltip = RunningLabel == "busy" ? SessionViewModel.BusyTooltip : "Claude is processing a prompt or running tools.";
+        BackgroundLabel = hooksActive ? "background" : "background (needs hooks)";
+        BackgroundTooltip = hooksActive
+            ? "Background tasks and subagents still running, as last reported by Claude Code hooks, plus background agent sessions."
+            : "Background tasks are reported only through Claude Code hooks. Enable the integration in Connections to see them; " +
+              "until then only background agent sessions are counted.";
+        ActivityEmptyText = hooksActive
+            ? "No Claude activity yet. Sessions starting, finishing a response, waiting for you, completing tasks and background work appear here as they happen."
+            : "Activity appears here once the Claude Code integration is enabled (Connections). Without it StatusDock only sees which sessions are busy or idle, so there are no events to list.";
         IsEmpty = projects.Count == 0;
         SourceText = sourceText;
         Health = health;
@@ -240,6 +307,8 @@ public sealed partial class ProjectsViewModel : ObservableObject
             "Active" => p.HasLive,
             "Running" => p.States.Contains(SessionState.Running),
             "Waiting" => p.States.Contains(SessionState.Waiting),
+            "Background" => p.BackgroundCount > 0,
+            "Unknown" => p.States.Contains(SessionState.Unknown),
             "Responded" => p.States.Contains(SessionState.Responded),
             "Completed" => p.States.Contains(SessionState.Completed),
             "Idle" => p.States.Contains(SessionState.Idle),

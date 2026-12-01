@@ -66,6 +66,7 @@ public sealed class TrayIcon : IDisposable
 
     public void Update(nint hIcon, string tooltip, bool richPopup)
     {
+        if (_added && hIcon == _hIcon && Trim(tooltip, 127) == _tooltip && richPopup == _richPopup) return; // nothing changed
         var flagsChanged = richPopup != _richPopup;
         _hIcon = hIcon;
         _tooltip = Trim(tooltip, 127);

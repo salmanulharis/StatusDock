@@ -12,6 +12,7 @@
     <v:InverseBoolConverter x:Key="InverseBool"/>
     <v:EmptyToVisibilityConverter x:Key="EmptyToVis"/>
     <v:ZeroToVisibilityConverter x:Key="ZeroToVis"/>
+    <v:NotNullToBoolConverter x:Key="NotNullToBool"/>
 
     <!-- Text -->
     <Style x:Key="SD.Title" TargetType="TextBlock">

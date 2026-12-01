@@ -67,6 +67,62 @@ public class IntegrationInstallerTests : IDisposable
     }
 
     [Fact]
+    public void Preview_writes_nothing_and_matches_what_install_writes()
+    {
+        const string withStatusLine = """{ "theme": "dark", "statusLine": { "type": "command", "command": "my-status.sh" } }""";
+        File.WriteAllText(_settings, withStatusLine);
+        var before = Directory.GetFiles(_tmp.Combine("appdata"), "*", SearchOption.AllDirectories);
+
+        var p = Sut().PreviewInstall(_bridge);
+
+        Assert.True(p.Success && p.Changed, p.Message);
+        Assert.Equal(withStatusLine, File.ReadAllText(_settings));                                   // settings untouched
+        Assert.Equal(before, Directory.GetFiles(_tmp.Combine("appdata"), "*", SearchOption.AllDirectories)); // no backup/chain file
+        Assert.Contains("\"hook\"", p.AddedJson);
+        Assert.Contains("statusline --chain", p.AddedJson);
+        Assert.Contains(p.Kept, k => k.Contains("my-status.sh"));   // conflict explained
+        Assert.Contains(p.Kept, k => k.Contains("theme"));
+        Assert.DoesNotContain("theme", p.AddedJson);                 // only our additions are listed as added
+
+        var r = Sut().Install(_bridge, expectedOriginalHash: p.OriginalHash);
+        Assert.True(r.Success && r.Changed, r.Message);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(p.ResultJson), Read()));                     // exactly what was shown
+    }
+
+    [Fact]
+    public void Install_refuses_when_settings_changed_after_review()
+    {
+        File.WriteAllText(_settings, """{ "theme": "dark" }""");
+        var p = Sut().PreviewInstall(_bridge);
+        File.WriteAllText(_settings, """{ "theme": "light" }""");   // edited while the dialog was open
+
+        var r = Sut().Install(_bridge, expectedOriginalHash: p.OriginalHash);
+
+        Assert.False(r.Success);
+        Assert.Equal("""{ "theme": "light" }""", File.ReadAllText(_settings));
+    }
+
+    [Fact]
+    public void Preview_of_missing_file_says_it_will_be_created_and_writes_nothing()
+    {
+        var p = Sut().PreviewInstall(_bridge);
+        Assert.True(p.Success && p.Changed);
+        Assert.False(p.FileExists);
+        Assert.False(File.Exists(_settings));
+        Assert.Contains(p.Changes, c => c.Contains("Create"));
+    }
+
+    [Fact]
+    public void Preview_when_already_installed_reports_no_change()
+    {
+        File.WriteAllText(_settings, UserSettings);
+        Assert.True(Sut().Install(_bridge).Success);
+        var p = Sut().PreviewInstall(_bridge);
+        Assert.True(p.Success);
+        Assert.False(p.Changed);
+    }
+
+    [Fact]
     public void Install_is_idempotent()
     {
         File.WriteAllText(_settings, UserSettings);

@@ -1,0 +1,94 @@
+<Window x:Class="StatusDock.App.Views.IntegrationPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Review Claude Code changes" Width="780" Height="680" MinWidth="560" MinHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResizeWithGrip"
+        Background="{DynamicResource SD.Background}" FontFamily="{StaticResource SD.Font}" UseLayoutRounding="True"
+        Icon="/Assets/StatusDock.ico">
+    <Window.Resources>
+        <FontFamily x:Key="Mono">Cascadia Mono, Consolas, Courier New</FontFamily>
+        <Style x:Key="CodeBox" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="FontFamily" Value="{StaticResource Mono}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="NoWrap"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <!-- Follow the app theme (the default TextBox template is light-only). -->
+            <Setter Property="Background" Value="{DynamicResource SD.Surface}"/>
+            <Setter Property="Foreground" Value="{DynamicResource SD.Text}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SD.Stroke}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource SD.Text}"/>
+            <Setter Property="SelectionBrush" Value="{DynamicResource SD.Accent}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" Padding="{TemplateBinding Padding}" Focusable="False"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="Bullet">
+            <Grid Margin="0,3,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="•" Foreground="{DynamicResource SD.TextSecondary}"/>
+                <TextBlock Grid.Column="1" Text="{Binding}" Style="{StaticResource SD.Body}" TextWrapping="Wrap" TextTrimming="None"/>
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+
+    <DockPanel Margin="24,20,24,18">
+        <!-- Buttons -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="CancelButton" Style="{StaticResource SD.Button}" Content="Cancel" IsCancel="True" IsDefault="True"
+                        MinWidth="96" Margin="0,0,8,0" Click="Cancel_Click"/>
+                <Button x:Name="ConfirmButton" Style="{StaticResource SD.AccentButton}" Content="Enable integration" MinWidth="150" Click="Confirm_Click"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource SD.Muted}" VerticalAlignment="Center" TextWrapping="Wrap" TextTrimming="None"
+                       Text="Cancel leaves every file untouched."/>
+        </DockPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="Enable the Claude Code integration?" Style="{StaticResource SD.Title}" FontSize="22"/>
+                <TextBlock Style="{StaticResource SD.Caption}" Margin="0,4,0,0" TextWrapping="Wrap" TextTrimming="None"
+                           Text="Nothing has been written yet. This is exactly what StatusDock will change in your Claude Code user settings."/>
+
+                <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="16">
+                    <StackPanel>
+                        <TextBlock Text="SETTINGS FILE" Style="{StaticResource SD.SectionTitle}"/>
+                        <TextBlock x:Name="FileText" Style="{StaticResource SD.Body}" Margin="0,4,0,0" TextWrapping="Wrap" TextTrimming="None"/>
+
+                        <TextBlock Text="WHAT CHANGES" Style="{StaticResource SD.SectionTitle}" Margin="0,14,0,0"/>
+                        <ItemsControl x:Name="ChangesList" ItemTemplate="{StaticResource Bullet}" Focusable="False"/>
+
+                        <TextBlock x:Name="KeptTitle" Text="WHAT STAYS THE SAME" Style="{StaticResource SD.SectionTitle}" Margin="0,14,0,0"/>
+                        <ItemsControl x:Name="KeptList" ItemTemplate="{StaticResource Bullet}" Focusable="False"/>
+
+                        <TextBlock Text="BACKUP AND UNDO" Style="{StaticResource SD.SectionTitle}" Margin="0,14,0,0"/>
+                        <TextBlock x:Name="BackupText" Style="{StaticResource SD.Body}" Margin="0,4,0,0" TextWrapping="Wrap" TextTrimming="None"/>
+                        <TextBlock Style="{StaticResource SD.Caption}" Margin="0,6,0,0" TextWrapping="Wrap" TextTrimming="None"
+                                   Text="Hooks run asynchronously: Claude Code never waits for StatusDock, and a failure never blocks Claude Code. Only metadata is passed on (session id, event type, folder, tool name, timestamps, usage numbers) — never prompts, code, tool inputs or outputs. New Claude Code sessions pick the change up; open sessions may need a restart."/>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Text="EXACTLY WHAT IS ADDED" Style="{StaticResource SD.SectionTitle}" Margin="0,16,0,6"/>
+                <TextBox x:Name="AddedBox" Style="{StaticResource CodeBox}" Height="220" AutomationProperties.Name="JSON added to settings.json"/>
+
+                <Expander Header="Show the complete settings.json after the change" Margin="0,12,0,0" Foreground="{DynamicResource SD.Text}">
+                    <TextBox x:Name="ResultBox" Style="{StaticResource CodeBox}" Height="260" Margin="0,8,0,0"
+                             AutomationProperties.Name="Complete settings.json after the change"/>
+                </Expander>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

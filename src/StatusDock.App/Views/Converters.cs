@@ -50,10 +50,17 @@ public sealed class EmptyToVisibilityConverter : IValueConverter
 }
 
 /// <summary>Visible only when the value is the integer 0 (empty-state hints).</summary>
+public sealed class NotNullToBoolConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value is not null;
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
 public sealed class ZeroToVisibilityConverter : IValueConverter
 {
+    /// <summary>Visible when the value is 0; with ConverterParameter="invert", visible when it is not 0.</summary>
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is 0 ? Visibility.Visible : Visibility.Collapsed;
+        (value is 0) != (parameter as string == "invert") ? Visibility.Visible : Visibility.Collapsed;
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => Binding.DoNothing;
 }

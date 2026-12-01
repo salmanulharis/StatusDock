@@ -28,7 +28,8 @@
                     </TextBlock>
                     <TextBlock Text="{Binding ClaudeSignalsText}" Style="{StaticResource SD.Muted}" Margin="0,2,0,0"/>
                     <WrapPanel Margin="0,12,0,0">
-                        <Button Style="{StaticResource SD.AccentButton}" Content="Enable / repair" Command="{Binding EnableClaudeIntegrationCommand}" Margin="0,0,8,0"/>
+                        <Button Style="{StaticResource SD.AccentButton}" Content="Enable / repair…" Command="{Binding EnableClaudeIntegrationCommand}" Margin="0,0,8,0"
+                                ToolTip="Shows exactly what will change in settings.json and asks before writing anything"/>
                         <Button Style="{StaticResource SD.Button}" Content="Remove" Command="{Binding DisableClaudeIntegrationCommand}" Margin="0,0,8,0"/>
                         <Button Style="{StaticResource SD.Button}" Content="Restore last backup" Command="{Binding RollbackClaudeIntegrationCommand}"
                                 ToolTip="Restores settings.json exactly as it was before StatusDock's most recent change"/>

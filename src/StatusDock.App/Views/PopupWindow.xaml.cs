@@ -48,6 +48,8 @@ public partial class PopupWindow : Window
         _iconRect = iconRect;
         IsPinned = pinned;
         ShowActivated = pinned;
+        // Never taller than the work area of the taskbar's monitor (matters at 175–200 % scaling); widgets scroll.
+        MaxHeight = PopupPlacement.MaxHeightDip(iconRect());
         if (!IsVisible)
         {
             Opacity = 0;

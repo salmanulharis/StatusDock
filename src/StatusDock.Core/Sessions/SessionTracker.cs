@@ -85,6 +85,12 @@ public sealed class SessionTracker
             s.HookEvents++;
             s.AbsentCount = 0;
             if (s.State == SessionState.Ended && m.EventName != "SessionStart") return; // late event after end
+            if (m.BackgroundTaskStatuses is { } bts)
+            {
+                // Any hook that reports background tasks gives the current picture (not only Stop).
+                s.BackgroundRunning = bts.Count(IsRunningStatus);
+                s.BackgroundUpdatedAt = m.At;
+            }
 
             switch (m.EventName)
             {
@@ -129,7 +135,6 @@ public sealed class SessionTracker
 
                 case "Stop":
                     s.PendingIdleSince = null;
-                    s.BackgroundRunning = m.BackgroundTaskStatuses?.Count(IsRunningStatus) ?? s.BackgroundRunning;
                     if (s.TurnTasksCreated > 0 && s.TurnTasksCompleted >= s.TurnTasksCreated && s.BackgroundRunning == 0)
                         Set(s, SessionState.Completed, StateBasis.Event, m.At, $"{s.TurnTasksCompleted} task(s) completed",
                             ActivityKind.Completed, "Finished responding — task list completed", transitions);
@@ -265,6 +270,7 @@ public sealed class SessionTracker
         {
             case "busy" or "running" or "working" or "shell":
                 s.PendingIdleSince = null;
+                s.LastActivityAt = Max(s.LastActivityAt, now); // a turn is in progress right now
                 if (s.State is not (SessionState.Running or SessionState.Waiting))
                     Set(s, SessionState.Running, StateBasis.Reconciled, now, null, ActivityKind.Running, "Working", t);
                 else if (s.State == SessionState.Waiting && s.Basis != StateBasis.Event)
@@ -273,6 +279,7 @@ public sealed class SessionTracker
 
             case "waiting" or "blocked" or "needs_input" or "awaiting_input":
                 s.PendingIdleSince = null;
+                if (s.State != SessionState.Waiting) s.LastActivityAt = Max(s.LastActivityAt, now);
                 var detail = string.IsNullOrWhiteSpace(e.WaitingFor) ? "Needs your input" : $"Waiting for {Clip(e.WaitingFor, 40)}";
                 if (s.State != SessionState.Waiting)
                     Set(s, SessionState.Waiting, StateBasis.Reconciled, now, detail, ActivityKind.Waiting, "Waiting for your input", t);
@@ -282,12 +289,13 @@ public sealed class SessionTracker
             case "idle" or "ready":
                 if (s.State is SessionState.Running or SessionState.Waiting)
                 {
+                    s.LastActivityAt = Max(s.LastActivityAt, now); // the turn ended between the last poll and now
                     if (s.HookEvents == 0)
                     {
                         // No hook data for this session (integration not enabled): a finished turn and an interrupt look
                         // identical from the CLI, so claim neither — just report what is known.
                         s.PendingIdleSince = null;
-                        Set(s, SessionState.Idle, StateBasis.Reconciled, now, "Turn ended (enable hooks for details)",
+                        Set(s, SessionState.Idle, StateBasis.Reconciled, now, "Turn ended",
                             ActivityKind.Running, "Idle", t, log: false);
                     }
                     else if (s.PendingIdleSince is null) s.PendingIdleSince = now;
@@ -316,6 +324,16 @@ public sealed class SessionTracker
             case "failed" or "error":
                 if (s.State != SessionState.Interrupted)
                     Set(s, SessionState.Interrupted, StateBasis.Reconciled, now, status, ActivityKind.Interrupted, "Session reported an error", t);
+                break;
+
+            default:
+                // A status StatusDock does not understand (or none at all) establishes nothing. Only states that came
+                // from the session list itself are downgraded; a hook event is newer, more specific evidence.
+                s.PendingIdleSince = null;
+                if (s.Basis != StateBasis.Event && s.State is not (SessionState.Unknown or SessionState.Ended or SessionState.Disconnected))
+                    Set(s, SessionState.Unknown, StateBasis.Reconciled, now,
+                        status.Length == 0 ? "Claude Code reported no status" : $"Claude Code reported \"{Clip(status, 24)}\"",
+                        ActivityKind.Running, "Unknown", t, log: false);
                 break;
         }
     }
@@ -411,6 +429,12 @@ public sealed class SessionTracker
         ActivityKind kind, string text, List<SessionTransition> t, bool log = true)
     {
         var from = s.State;
+        if (to is SessionState.Ended or SessionState.Disconnected)
+        {
+            // Background work belongs to the session process; nothing can still be running once it is gone.
+            s.BackgroundRunning = 0;
+            s.ActiveSubagents.Clear();
+        }
         var changed = from != to || s.Basis != basis || s.Detail != detail;
         s.Basis = basis;
         s.Detail = detail;
@@ -442,9 +466,11 @@ public sealed class SessionTracker
     }
 
     private static bool IsRunningStatus(string? status) =>
-        status is null || status.Equals("running", StringComparison.OrdinalIgnoreCase)
-                       || status.Equals("pending", StringComparison.OrdinalIgnoreCase)
-                       || status.Equals("in_progress", StringComparison.OrdinalIgnoreCase);
+        // Only an explicit running-type status counts; a missing or unrecognised status is not assumed to be running.
+        status is not null && (status.Equals("running", StringComparison.OrdinalIgnoreCase)
+                               || status.Equals("pending", StringComparison.OrdinalIgnoreCase)
+                               || status.Equals("in_progress", StringComparison.OrdinalIgnoreCase)
+                               || status.Equals("started", StringComparison.OrdinalIgnoreCase));
 
     private static string Detail(string prefix, string? tool) => tool is null ? prefix : $"{prefix}: {tool}";
     private static string Clip(string s, int n) => s.Length <= n ? s : s[..n] + "…";

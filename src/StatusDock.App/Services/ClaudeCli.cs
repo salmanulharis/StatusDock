@@ -21,6 +21,8 @@ public sealed partial class ClaudeCli
     public ClaudeCli(ILog log) => _log = log;
 
     public string? Override { get; set; }
+    /// <summary>Demo mode: a fixed session list. When set, no Claude Code executable is ever located or started.</summary>
+    public Func<IReadOnlyList<AgentEntry>>? DemoSource { get; init; }
     public ClaudeCliInfo? Selected => _selected;
     public string? LastError { get; private set; }
     public TimeSpan? LastDuration { get; private set; }
@@ -62,6 +64,7 @@ public sealed partial class ClaudeCli
     /// <summary>Pick the first candidate whose <c>agents --json</c> works. Cached for an hour.</summary>
     public async Task<ClaudeCliInfo?> SelectAsync(CancellationToken ct, bool force = false)
     {
+        if (DemoSource is not null) return _selected = new ClaudeCliInfo("(demo)", null, "Demo data");
         if (!force && _selected is not null && DateTimeOffset.Now - _selectedAt < TimeSpan.FromHours(1) && File.Exists(_selected.Path))
             return _selected;
         foreach (var c in Candidates(Override))
@@ -83,6 +86,13 @@ public sealed partial class ClaudeCli
 
     public async Task<IReadOnlyList<AgentEntry>?> ListSessionsAsync(CancellationToken ct)
     {
+        if (DemoSource is not null)
+        {
+            _selected = new ClaudeCliInfo("(demo)", null, "Demo data");
+            LastSuccessAt = DateTimeOffset.Now;
+            LastError = null;
+            return DemoSource();
+        }
         var cli = await SelectAsync(ct);
         if (cli is null) return null;
         var sw = Stopwatch.StartNew();

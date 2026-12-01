@@ -1,6 +1,7 @@
 using StatusDock.App.Services;
 using StatusDock.Core.Common;
 using StatusDock.Core.Integration;
+using StatusDock.Core.Runtime;
 using StatusDock.Core.Settings;
 using Velopack;
 
@@ -17,19 +18,49 @@ public static class Program
             .OnBeforeUninstallFastCallback(_ => UninstallAll())
             .Run();
 
-        if (args.Contains("--cleanup-integrations"))
+        if (args.Contains("--cleanup-integrations") && !args.Contains("--demo")) // a demo never touches real settings
         {
             // Lets a portable user (or support) remove everything StatusDock added to other apps.
             CleanUpForUninstall();
             return 0;
         }
 
-        using var instance = SingleInstance.TryAcquire(popupRequest: args.Contains("--popup"));
+        RuntimeProfile profile;
+        if (args.Contains("--demo"))
+        {
+            // Isolated demo: dummy data only. If it can't be set up, stop — never fall back to the real profile.
+            try
+            {
+                var i = Array.IndexOf(args, "--demo-dir");
+                profile = DemoEnvironment.Create(i >= 0 && i + 1 < args.Length ? args[i + 1] : null);
+            }
+            catch (DemoInitializationException ex)
+            {
+                System.Windows.MessageBox.Show("StatusDock demo mode could not start: " + ex.Message +
+                                               "\n\nNothing was started; your real StatusDock data was not used.",
+                    "StatusDock demo", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                return 2;
+            }
+        }
+        else
+        {
+            profile = RuntimeProfile.Production(new WindowsCredentialStore(), ClaudeSettingsIntegration.DefaultSettingsPath());
+        }
+
+        using var instance = SingleInstance.TryAcquire(popupRequest: args.Contains("--popup"), name: profile.InstanceName);
         if (instance is null) return 0; // another instance was asked to show itself
 
-        var app = new App(instance, background: args.Contains("--background"));
-        app.InitializeComponent();
-        return app.Run();
+        try
+        {
+            var app = new App(instance, background: args.Contains("--background"), profile);
+            app.InitializeComponent();
+            return app.Run();
+        }
+        finally
+        {
+            if (profile.DeleteOnExit is { } demoDir && File.Exists(Path.Combine(demoDir, DemoEnvironment.MarkerFile)))
+                try { Directory.Delete(demoDir, recursive: true); } catch { /* temp folder; best effort */ }
+        }
     }
 
     /// <summary>Installed copies launch at sign-in by default (the user can turn it off in Settings).</summary>

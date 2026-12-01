@@ -20,6 +20,7 @@ public partial class SettingsPage : UserControl
         InitializeComponent();
         ThemeCombo.ItemsSource = Enum.GetValues<ThemePreference>();
         EditorCombo.ItemsSource = Enum.GetValues<EditorPreference>();
+        StripModeCombo.ItemsSource = Enum.GetValues<StripMode>();
         _saveDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _saveDebounce.Tick += (_, _) => { _saveDebounce.Stop(); Persist(); };
 
@@ -31,8 +32,31 @@ public partial class SettingsPage : UserControl
         Loaded += (_, _) => LoadFreeText();
     }
 
+    public sealed record UsageOption(StripUsage Value, string Label);
+
+    private static readonly UsageOption[] UsageOptions =
+    [
+        new(StripUsage.Weekly, "Weekly (7d)"),
+        new(StripUsage.FiveHour, "5-hour (5h)"),
+        new(StripUsage.Both, "Both"),
+        new(StripUsage.None, "None"),
+    ];
+
+    private bool _loadingUsage;
+
+    private void StripUsage_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingUsage || StripUsageCombo.SelectedItem is not UsageOption o) return;
+        _host.UpdateSettings(s => s.TaskbarStripUsage = o.Value);
+        if (DataContext is MainViewModel vm) { vm.RebuildStripItems(); vm.Refresh(); }
+    }
+
     private void LoadFreeText()
     {
+        _loadingUsage = true;
+        StripUsageCombo.ItemsSource = UsageOptions;
+        StripUsageCombo.SelectedItem = UsageOptions.First(o => o.Value == _host.Settings.TaskbarStripUsage);
+        _loadingUsage = false;
         ThresholdBox.Text = string.Join(", ", _host.Settings.UsageThresholds);
         ExcludedBox.Text = string.Join(Environment.NewLine, _host.Settings.ExcludedPaths);
     }
@@ -69,8 +93,14 @@ public partial class SettingsPage : UserControl
         if (DataContext is MainViewModel vm) vm.SaveWidgetVisibility();
     }
 
+    private void StripItemVisibility_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SaveStripVisibility();
+    }
+
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
     {
+        if (!_host.Profile.AllowUpdates) { UpdateStatus.Text = "Not available in demo mode."; return; }
         UpdateStatus.Text = "Checking…";
         UpdateStatus.Text = await UpdateService.CheckAndOfferAsync(_host.Settings.UpdateFeed, _host.Log);
     }

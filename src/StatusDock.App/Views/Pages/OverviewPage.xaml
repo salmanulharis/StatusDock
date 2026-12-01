@@ -1,6 +1,7 @@
 <UserControl x:Class="StatusDock.App.Views.Pages.OverviewPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:StatusDock.App.ViewModels">
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,24">
         <StackPanel MaxWidth="1000">
             <TextBlock Text="Overview" Style="{StaticResource SD.Title}"/>
@@ -68,11 +69,11 @@
                         <TextBlock Text="CLAUDE CODE PROJECTS" Style="{StaticResource SD.SectionTitle}"/>
                         <UniformGrid Columns="2" Margin="0,10,0,0">
                             <StackPanel><TextBlock Text="{Binding ActiveProjects}" Style="{StaticResource SD.BigValue}"/><TextBlock Text="Active projects" Style="{StaticResource SD.Caption}"/></StackPanel>
-                            <StackPanel><TextBlock Text="{Binding Running}" Style="{StaticResource SD.BigValue}" Foreground="#22A35A"/><TextBlock Text="Running" Style="{StaticResource SD.Caption}"/></StackPanel>
+                            <StackPanel><TextBlock Text="{Binding Running}" Style="{StaticResource SD.BigValue}" Foreground="{x:Static vm:Palette.Running}"/><TextBlock Text="{Binding RunningTitle}" Style="{StaticResource SD.Caption}" ToolTip="{Binding RunningTooltip}"/></StackPanel>
                         </UniformGrid>
                         <UniformGrid Columns="2" Margin="0,10,0,0">
-                            <StackPanel><TextBlock Text="{Binding Waiting}" Style="{StaticResource SD.BigValue}" Foreground="#E59E0B"/><TextBlock Text="Waiting for you" Style="{StaticResource SD.Caption}"/></StackPanel>
-                            <StackPanel><TextBlock Text="{Binding Responded}" Style="{StaticResource SD.BigValue}" Foreground="#3B82F6"/><TextBlock Text="Responded" Style="{StaticResource SD.Caption}"/></StackPanel>
+                            <StackPanel><TextBlock Text="{Binding Waiting}" Style="{StaticResource SD.BigValue}" Foreground="{x:Static vm:Palette.Waiting}"/><TextBlock Text="Waiting for you" Style="{StaticResource SD.Caption}"/></StackPanel>
+                            <StackPanel><TextBlock Text="{Binding Responded}" Style="{StaticResource SD.BigValue}" Foreground="{x:Static vm:Palette.Responded}"/><TextBlock Text="Responded" Style="{StaticResource SD.Caption}"/></StackPanel>
                         </UniformGrid>
                     </StackPanel>
                 </Button>
@@ -118,6 +119,12 @@
                 <Border Grid.Column="2" Style="{StaticResource SD.Card}">
                     <StackPanel>
                         <TextBlock Text="Recent Claude activity" Style="{StaticResource SD.CardTitle}" Margin="0,0,0,8"/>
+                        <StackPanel Visibility="{Binding Projects.Activity.Count, Converter={StaticResource ZeroToVis}}">
+                            <TextBlock Text="{Binding Projects.ActivityEmptyText}" Style="{StaticResource SD.Muted}" TextWrapping="Wrap" TextTrimming="None"/>
+                            <Button Style="{StaticResource SD.Button}" Content="Open Connections" Command="{Binding NavigateCommand}" CommandParameter="connections"
+                                    HorizontalAlignment="Left" Margin="0,10,0,0"
+                                    Visibility="{Binding ClaudeIntegrationInstalled, Converter={StaticResource InverseBoolToVis}}"/>
+                        </StackPanel>
                         <ItemsControl ItemsSource="{Binding Projects.Activity}" Focusable="False" MaxHeight="260">
                             <ItemsControl.Template>
                                 <ControlTemplate><ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer></ControlTemplate>

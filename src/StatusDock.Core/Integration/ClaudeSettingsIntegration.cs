@@ -26,6 +26,20 @@ public sealed record IntegrationStatus(
 
 public sealed record IntegrationResult(bool Success, bool Changed, string Message, string? BackupPath = null);
 
+/// <summary>What enabling the integration would change, computed without writing anything.</summary>
+public sealed record IntegrationPreview(
+    bool Success,
+    bool Changed,
+    string Message,
+    string SettingsPath,
+    bool FileExists,
+    string? OriginalHash,
+    string AddedJson,
+    string ResultJson,
+    IReadOnlyList<string> Changes,
+    IReadOnlyList<string> Kept,
+    string BackupDir);
+
 /// <summary>
 /// Adds/removes StatusDock's Claude Code hooks and statusLine in the user's settings.json.
 /// Guarantees:
@@ -107,23 +121,67 @@ public sealed class ClaudeSettingsIntegration
 
     // ---------------------------------------------------------------- install
 
-    public IntegrationResult Install(string bridgePath, bool hooks = true, bool statusLine = true)
+    /// <summary>
+    /// Computes exactly what <see cref="Install"/> would write, without touching any file. Shown to the user for
+    /// confirmation; pass <see cref="IntegrationPreview.OriginalHash"/> back to <see cref="Install"/> so that a file
+    /// edited after the review is never overwritten.
+    /// </summary>
+    public IntegrationPreview PreviewInstall(string bridgePath, bool hooks = true, bool statusLine = true)
+    {
+        var (plan, error) = PlanInstall(bridgePath, hooks, statusLine);
+        var indented = new JsonSerializerOptions { WriteIndented = true };
+        if (plan is null)
+            return new IntegrationPreview(false, false, error ?? "Unknown error", _settingsPath, File.Exists(_settingsPath), null,
+                "", "", [], [], _paths.BackupDir);
+        return new IntegrationPreview(true, plan.Changed, plan.Changed ? "Changes ready for review." : "Already installed — nothing to change.",
+            _settingsPath, plan.Exists, HashOf(plan.Original),
+            plan.Added.ToJsonString(indented), plan.Root.ToJsonString(indented),
+            plan.Changes, plan.Kept, _paths.BackupDir);
+    }
+
+    /// <param name="expectedOriginalHash">When set (from a preview), refuse to write if settings.json changed since.</param>
+    public IntegrationResult Install(string bridgePath, bool hooks = true, bool statusLine = true, string? expectedOriginalHash = null)
+    {
+        var (plan, error) = PlanInstall(bridgePath, hooks, statusLine);
+        if (plan is null) return new IntegrationResult(false, false, error!);
+        if (expectedOriginalHash is not null && HashOf(plan.Original) != expectedOriginalHash)
+            return new IntegrationResult(false, false, "settings.json changed after you reviewed the changes. Nothing was written; please review again.");
+        if (!plan.Changed) return new IntegrationResult(true, false, "Already installed.");
+        // Preserve the user's status line: the bridge runs it and passes its output through (restored on removal).
+        if (plan.ChainJson is not null)
+            File.WriteAllText(_paths.StatusLineChainFile, JsonSerializer.Serialize(new ChainConfig(plan.ChainJson), JsonDefaults.Options));
+        return Save(plan.Exists, plan.Original, plan.Root, "install");
+    }
+
+    private sealed record InstallPlan(bool Exists, string? Original, JsonObject Root, bool Changed, string? ChainJson,
+        JsonObject Added, List<string> Changes, List<string> Kept);
+
+    /// <summary>Pure computation of the install: no file is written.</summary>
+    private (InstallPlan? plan, string? error) PlanInstall(string bridgePath, bool hooks, bool statusLine)
     {
         var (exists, original, root, error) = Load();
-        if (error is not null) return new IntegrationResult(false, false, error);
+        if (error is not null) return (null, error);
 
         var changed = false;
+        var added = new JsonObject();
+        var changes = new List<string>();
+        var kept = new List<string>();
+        if (!exists) changes.Add($"Create {_settingsPath} (it does not exist yet).");
+
         if (hooks)
         {
             var hooksObj = root["hooks"] as JsonObject;
             if (root["hooks"] is not null && hooksObj is null)
-                return new IntegrationResult(false, false, "settings.json has a 'hooks' value of an unexpected shape; not modified.");
+                return (null, "settings.json has a 'hooks' value of an unexpected shape; not modified.");
             if (hooksObj is null) root["hooks"] = hooksObj = new JsonObject();
 
+            var addedHooks = new JsonObject();
+            var replaced = 0;
+            var userHookEvents = new List<string>();
             foreach (var ev in HookEvents)
             {
                 if (hooksObj[ev] is not null && hooksObj[ev] is not JsonArray)
-                    return new IntegrationResult(false, false, $"settings.json hooks.{ev} has an unexpected shape; not modified.");
+                    return (null, $"settings.json hooks.{ev} has an unexpected shape; not modified.");
                 var groups = hooksObj[ev] as JsonArray;
                 if (groups is null) hooksObj[ev] = groups = new JsonArray();
                 var desired = new JsonObject
@@ -135,44 +193,66 @@ public sealed class ClaudeSettingsIntegration
                     ["timeout"] = 10,
                 };
                 var existingOurs = FindOurHandlers(groups).ToList();
+                if (groups.OfType<JsonObject>().SelectMany(g => g["hooks"] as JsonArray ?? []).OfType<JsonObject>().Count() > existingOurs.Count)
+                    userHookEvents.Add(ev);
                 if (existingOurs.Count == 1 && JsonNode.DeepEquals(existingOurs[0], desired)) continue; // already current
                 // Replace any previous StatusDock handler (e.g. old path) with the current one.
+                replaced += existingOurs.Count;
                 RemoveOurHandlers(groups);
                 groups.Add(new JsonObject { ["hooks"] = new JsonArray(desired) });
+                addedHooks[ev] = new JsonArray(new JsonObject { ["hooks"] = new JsonArray(desired.DeepClone()) });
                 changed = true;
             }
+            if (addedHooks.Count > 0)
+            {
+                added["hooks"] = addedHooks;
+                changes.Add($"Add a StatusDock hook to {addedHooks.Count} event(s): {string.Join(", ", addedHooks.Select(p => p.Key))}. " +
+                            $"Each runs \"{bridgePath} hook\" asynchronously (Claude Code never waits for it) with a 10 s timeout.");
+            }
+            if (replaced > 0) changes.Add($"Replace {replaced} older StatusDock hook entr{(replaced == 1 ? "y" : "ies")} (e.g. from a previous location).");
+            if (userHookEvents.Count > 0)
+                kept.Add($"Your own hooks for {string.Join(", ", userHookEvents)} stay exactly as they are; StatusDock's entry is added next to them.");
         }
 
-        string? chainedCommand = null;
+        string? chainJson = null;
         if (statusLine)
         {
             var existing = root["statusLine"] as JsonObject;
             var cmd = existing?["command"] is JsonValue v && v.TryGetValue<string>(out var c) ? c : null;
+            var chained = false;
             if (existing is not null && !IsOurCommand(cmd))
             {
-                // Preserve the user's status line: the bridge runs it and passes its output through.
-                chainedCommand = cmd;
-                File.WriteAllText(_paths.StatusLineChainFile, JsonSerializer.Serialize(new ChainConfig(existing.ToJsonString()), JsonDefaults.Options));
+                chained = true;
+                chainJson = existing.ToJsonString();
+                kept.Add($"Your existing status line (\"{cmd ?? existing.ToJsonString()}\") keeps working: StatusDock runs it and shows its " +
+                         "output unchanged. Remove or Restore puts your original statusLine back exactly.");
             }
             else if (existing is not null && IsOurCommand(cmd) && cmd!.Contains("--chain", StringComparison.Ordinal))
             {
-                chainedCommand = "(previously chained)"; // keep chain mode
+                chained = true; // keep chain mode
             }
 
-            var newCommand = ShellPath(bridgePath) + " statusline" + (chainedCommand is not null ? " --chain" : "");
+            var newCommand = ShellPath(bridgePath) + " statusline" + (chained ? " --chain" : "");
             var sl = new JsonObject { ["type"] = "command", ["command"] = newCommand, ["padding"] = 0 };
             if (existing?["padding"] is JsonValue pad) sl["padding"] = pad.DeepClone();
             if (existing?["refreshInterval"] is JsonValue ri) sl["refreshInterval"] = ri.DeepClone();
             if (existing is null || existing.ToJsonString() != sl.ToJsonString())
             {
                 root["statusLine"] = sl;
+                added["statusLine"] = sl.DeepClone();
+                changes.Add(existing is null
+                    ? $"Add a statusLine that runs \"{newCommand}\" (reads the usage limits Claude Code reports)."
+                    : $"Set statusLine to \"{newCommand}\".");
                 changed = true;
             }
         }
 
-        if (!changed) return new IntegrationResult(true, false, "Already installed.");
-        return Save(exists, original, root, "install");
+        var otherKeys = root.Select(p => p.Key).Where(k => k is not "hooks" and not "statusLine").ToList();
+        if (otherKeys.Count > 0) kept.Add($"All other settings stay unchanged ({string.Join(", ", otherKeys)}).");
+        return (new InstallPlan(exists, original, root, changed, chainJson, added, changes, kept), null);
     }
+
+    private static string HashOf(string? original) => Hash(original ?? "\0<missing>");
 
     // ---------------------------------------------------------------- uninstall
 

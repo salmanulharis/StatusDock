@@ -41,7 +41,33 @@
 
         <!-- Content -->
         <Border Grid.Column="1" Background="{DynamicResource SD.SurfaceAlt}" CornerRadius="8,0,0,0" BorderBrush="{DynamicResource SD.Stroke}" BorderThickness="1,1,0,0">
-            <ContentControl x:Name="PageHost" Focusable="False"/>
+            <DockPanel>
+                <!-- One-time hint: Windows 11 hides new tray icons behind the ^ overflow. Read-only check; nothing is changed. -->
+                <Border DockPanel.Dock="Top" Margin="28,16,28,0" Padding="16,12" CornerRadius="8"
+                        Background="{DynamicResource SD.AccentSoft}"
+                        Visibility="{Binding ShowTaskbarHint, Converter={StaticResource BoolToVis}}"
+                        AutomationProperties.Name="Taskbar visibility hint">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE7C4;" Style="{StaticResource SD.Icon}" FontSize="18" Foreground="{DynamicResource SD.Accent}"
+                                   VerticalAlignment="Top" Margin="0,2,14,0"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Keep StatusDock visible on the taskbar" FontWeight="SemiBold" Foreground="{DynamicResource SD.Text}"/>
+                            <TextBlock Style="{StaticResource SD.Caption}" Margin="0,3,0,0" TextWrapping="Wrap" TextTrimming="None"
+                                       Text="Windows hides new tray icons behind the ^ arrow next to the clock. Drag the StatusDock icon from there onto the taskbar, or open Taskbar settings › Other system tray icons and turn StatusDock on. StatusDock never changes this for you."/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                            <Button Style="{StaticResource SD.Button}" Content="Open taskbar settings" Command="{Binding OpenTaskbarSettingsCommand}" Margin="0,0,8,0"/>
+                            <Button Style="{StaticResource SD.Button}" Content="Got it" Command="{Binding DismissTaskbarHintCommand}"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <ContentControl x:Name="PageHost" Focusable="False"/>
+            </DockPanel>
         </Border>
     </Grid>
 </Window>
