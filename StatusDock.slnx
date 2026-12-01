@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/StatusDock.App/StatusDock.App.csproj" />
+    <Project Path="src/StatusDock.Bridge/StatusDock.Bridge.csproj" />
+    <Project Path="src/StatusDock.Core/StatusDock.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/StatusDock.Core.Tests/StatusDock.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,249 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using StatusDock.Core.Hrm;
+
+namespace StatusDock.Core.Tests;
+
+public class HrmTests
+{
+    private static readonly TimeSpan Ist = TimeSpan.FromHours(5.5);
+    private static readonly DateTimeOffset Now = new(2026, 12, 1, 15, 0, 0, Ist);
+
+    private static HrmAttendanceDay Day(int worked, bool onShift, DateTimeOffset? activeIn, DateTimeOffset? firstIn = null, DateTimeOffset? lastOut = null) =>
+        new(DateOnly.FromDateTime(Now.DateTime), "PRESENT", worked, null, 0, 0, firstIn, lastOut, activeIn, onShift);
+
+    [Fact]
+    public void On_shift_adds_only_the_open_in_period_to_settled_minutes()
+    {
+        // 09:00–13:00 worked (240), break, back in at 14:00. At 15:00 → 240 + 60.
+        var v = AttendanceCalculator.Compute(Day(240, true, Now.AddHours(-1), Now.AddHours(-6), Now.AddHours(-2)), null, null, 480, Now);
+        Assert.Equal(300, v.WorkedMinutes);
+        Assert.Equal(180, v.RemainingMinutes);
+        Assert.Equal(Now.AddMinutes(180), v.ExpectedCompletion);
+        Assert.True(v.IsOnShift);
+        Assert.Equal(Now.AddHours(-6), v.FirstIn); // first punch is NOT used to compute worked time
+    }
+
+    [Fact]
+    public void Off_shift_uses_settled_value_and_has_no_eta()
+    {
+        var v = AttendanceCalculator.Compute(Day(270, false, null), null, null, 480, Now);
+        Assert.Equal(270, v.WorkedMinutes);
+        Assert.Null(v.ExpectedCompletion);
+        Assert.False(v.TargetReached);
+    }
+
+    [Fact]
+    public void Target_reached_and_progress_clamped()
+    {
+        var v = AttendanceCalculator.Compute(Day(500, false, null), null, null, 480, Now);
+        Assert.True(v.TargetReached);
+        Assert.Equal(0, v.RemainingMinutes);
+        Assert.Equal(1.0, v.Progress);
+    }
+
+    [Fact]
+    public void Punch_list_gives_count_and_ignores_voided()
+    {
+        var d = DateOnly.FromDateTime(Now.DateTime);
+        var punches = new List<HrmPunch>
+        {
+            new(d, "IN", Now.AddHours(-6), "BIOMETRIC", false),
+            new(d, "OUT", Now.AddHours(-2), "BIOMETRIC", false),
+            new(d, "IN", Now.AddHours(-1), "BIOMETRIC", false),
+            new(d, "OUT", Now.AddMinutes(-30), "WEB", true),
+        };
+        var v = AttendanceCalculator.Compute(Day(240, true, Now.AddHours(-1)), null, punches, 480, Now);
+        Assert.Equal(3, v.PunchCount);
+        Assert.Equal(Now.AddHours(-2), v.LastOut);
+    }
+
+    [Fact]
+    public void No_data_view()
+    {
+        var v = AttendanceCalculator.Compute(null, null, null, 480, Now);
+        Assert.False(v.HasData);
+    }
+
+    [Fact]
+    public void Parses_documented_attendance_shape_in_array_or_wrapped_forms()
+    {
+        const string day = """
+          {"localDate":"2026-05-01","status":"PRESENT","workedMinutes":480,"liveWorkedMinutes":480,"lateMinutes":0,
+           "earlyOutMinutes":0,"firstInAt":"2026-05-01T09:00:00.000+05:30","lastOutAt":"2026-05-01T18:00:00.000+05:30",
+           "activeInAt":null,"isOnShift":false}
+          """;
+        foreach (var json in new[] { $"[{day}]", $"{{\"data\":[{day}]}}", $"{{\"items\":[{day}]}}", day })
+        {
+            var list = HrmAttendanceDay.ParseList(JsonNode.Parse(json));
+            var d = Assert.Single(list);
+            Assert.Equal(480, d.WorkedMinutes);
+            Assert.Equal(TimeSpan.FromHours(5.5), d.FirstInAt!.Value.Offset);
+        }
+    }
+
+    [Fact]
+    public void Parses_status_and_punches()
+    {
+        var s = HrmPunchStatus.Parse(JsonNode.Parse("""{"status":"IN","lastPunchTime":"2026-07-14T09:30:00.000+05:30","coveredForWfh":false}"""));
+        Assert.True(s.IsIn);
+        var p = HrmPunch.ParseList(JsonNode.Parse("""[{"punchId":"x","localDate":"2026-07-14","type":"IN","punchedAt":"2026-07-14T09:30:00.000+05:30","source":"BIOMETRIC","note":null,"voided":false}]"""));
+        Assert.Equal("IN", Assert.Single(p).Type);
+    }
+
+    private static HttpResponseMessage Json(string body, HttpStatusCode code = HttpStatusCode.OK) =>
+        new(code) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+
+    [Fact]
+    public async Task Client_sends_bearer_key_uses_v1_and_only_get()
+    {
+        var h = new StubHandler(_ => Json("""{"status":"OUT","lastPunchTime":null}"""));
+        var c = new HrmClient(new HttpClient(h), new Uri("https://hrm.example.com/some/page"), () => "hrm_abc_secret");
+        await c.GetStatusAsync(CancellationToken.None);
+        var r = Assert.Single(h.Requests);
+        Assert.Equal(HttpMethod.Get, r.Method);
+        Assert.Equal("https://hrm.example.com/api/v1/me/status", r.RequestUri!.ToString());
+        Assert.Equal("Bearer", r.Headers.Authorization!.Scheme);
+        Assert.Equal("hrm_abc_secret", r.Headers.Authorization.Parameter);
+    }
+
+    [Fact]
+    public void Client_refuses_plain_http()
+    {
+        Assert.Throws<ArgumentException>(() => new HrmClient(new HttpClient(), new Uri("http://hrm.example.com"), () => "k"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, HrmErrorKind.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden, HrmErrorKind.Forbidden)]
+    [InlineData(HttpStatusCode.BadGateway, HrmErrorKind.Server)]
+    [InlineData(HttpStatusCode.NotFound, HrmErrorKind.BadResponse)]
+    public async Task Client_maps_http_errors(HttpStatusCode code, HrmErrorKind kind)
+    {
+        var c = new HrmClient(new HttpClient(new StubHandler(_ => Json("{}", code))), new Uri("https://h.example"), () => "k");
+        var ex = await Assert.ThrowsAsync<HrmException>(() => c.GetStatusAsync(CancellationToken.None));
+        Assert.Equal(kind, ex.Kind);
+    }
+
+    [Fact]
+    public async Task Client_without_key_is_not_configured()
+    {
+        var c = new HrmClient(new HttpClient(new StubHandler(_ => Json("{}"))), new Uri("https://h.example"), () => null);
+        var ex = await Assert.ThrowsAsync<HrmException>(() => c.GetStatusAsync(CancellationToken.None));
+        Assert.Equal(HrmErrorKind.NotConfigured, ex.Kind);
+    }
+
+    private sealed class FakeHrm
+    {
+        public bool In;
+        public int Worked = 120;
+        public HttpStatusCode StatusCode = HttpStatusCode.OK;
+        public HttpStatusCode PunchesCode = HttpStatusCode.OK;
+        public int Calls;
+
+        public HttpResponseMessage Respond(HttpRequestMessage r)
+        {
+            Calls++;
+            if (StatusCode != HttpStatusCode.OK) return Json("{}", StatusCode);
+            var path = r.RequestUri!.AbsolutePath;
+            var date = Now.ToString("yyyy-MM-dd");
+            if (path.EndsWith("/me/status"))
+                return Json($$"""{"status":"{{(In ? "IN" : "OUT")}}","lastPunchTime":"{{Now.AddHours(-1):O}}"}""");
+            if (path.EndsWith("/attendance/punches"))
+                return PunchesCode == HttpStatusCode.OK ? Json("[]") : Json("{}", PunchesCode);
+            if (path.EndsWith("/attendance"))
+                return Json($$"""[{"localDate":"{{date}}","status":"PRESENT","workedMinutes":{{Worked}},"isOnShift":{{(In ? "true" : "false")}},"activeInAt":{{(In ? $"\"{Now.AddHours(-1):O}\"" : "null")}}}]""");
+            return Json("{}", HttpStatusCode.NotFound);
+        }
+    }
+
+    [Fact]
+    public async Task Monitor_detects_shift_changes_and_target_once()
+    {
+        var clock = new FakeClock(Now);
+        var fake = new FakeHrm();
+        var http = new HttpClient(new StubHandler(fake.Respond));
+        var m = new HrmMonitor(() => new HrmClient(http, new Uri("https://h.example"), () => "k"), clock) { TargetMinutes = 180 };
+        var events = new List<HrmEvent>();
+        m.Notify += events.Add;
+
+        await m.RefreshAsync(CancellationToken.None);
+        Assert.Empty(events); // first sync establishes baseline, no "shift started" spam
+        Assert.False(m.View().IsOnShift);
+
+        fake.In = true;
+        await m.RefreshAsync(CancellationToken.None);
+        Assert.Contains(events, e => e.Kind == HrmEventKind.ShiftStarted);
+        Assert.Equal(180, m.View().WorkedMinutes); // 120 settled + 60 open
+        Assert.Contains(events, e => e.Kind == HrmEventKind.TargetReached);
+
+        m.Tick(); m.Tick();
+        Assert.Single(events, e => e.Kind == HrmEventKind.TargetReached);
+    }
+
+    [Fact]
+    public async Task Monitor_disables_punch_history_when_scope_missing()
+    {
+        var fake = new FakeHrm { PunchesCode = HttpStatusCode.Forbidden };
+        var http = new HttpClient(new StubHandler(fake.Respond));
+        var m = new HrmMonitor(() => new HrmClient(http, new Uri("https://h.example"), () => "k"), new FakeClock(Now));
+        await m.RefreshAsync(CancellationToken.None);
+        Assert.False(m.PunchesAvailable);
+        Assert.True(m.HasData); // main data still works with attendance.read only
+        var before = fake.Calls;
+        await m.RefreshAsync(CancellationToken.None);
+        Assert.Equal(before + 2, fake.Calls); // punches endpoint no longer requested
+    }
+
+    [Fact]
+    public async Task Monitor_auth_failure_notifies_once_keeps_last_data_and_slows_down()
+    {
+        var clock = new FakeClock(Now);
+        var fake = new FakeHrm();
+        var http = new HttpClient(new StubHandler(fake.Respond));
+        var m = new HrmMonitor(() => new HrmClient(http, new Uri("https://h.example"), () => "k"), clock);
+        var events = new List<HrmEvent>();
+        m.Notify += events.Add;
+        await m.RefreshAsync(CancellationToken.None);
+
+        fake.StatusCode = HttpStatusCode.Unauthorized;
+        await m.RefreshAsync(CancellationToken.None);
+        await m.RefreshAsync(CancellationToken.None);
+        Assert.Single(events, e => e.Kind == HrmEventKind.AuthExpired);
+        Assert.True(m.HasData);
+        Assert.Equal(HrmErrorKind.Unauthorized, m.LastErrorKind);
+        Assert.True(m.NextDelay >= TimeSpan.FromMinutes(30));
+    }
+
+    [Fact]
+    public async Task Monitor_network_errors_back_off_and_become_stale()
+    {
+        var clock = new FakeClock(Now);
+        var http = new HttpClient(new StubHandler(_ => throw new HttpRequestException("offline")));
+        var m = new HrmMonitor(() => new HrmClient(http, new Uri("https://h.example"), () => "k"), clock);
+        var events = new List<HrmEvent>();
+        m.Notify += events.Add;
+        var delays = new List<TimeSpan>();
+        for (var i = 0; i < 4; i++) { await m.RefreshAsync(CancellationToken.None); delays.Add(m.NextDelay); }
+        Assert.True(delays.SequenceEqual(delays.Order()));
+        Assert.True(delays[^1] <= TimeSpan.FromMinutes(30));
+        Assert.Equal(HrmErrorKind.Network, m.LastErrorKind);
+        Assert.Single(events, e => e.Kind == HrmEventKind.SyncFailing);
+        Assert.True(m.IsStale);
+    }
+
+    [Fact]
+    public async Task Cached_data_from_yesterday_is_not_shown_as_today()
+    {
+        var clock = new FakeClock(Now);
+        var fake = new FakeHrm { In = false, Worked = 300 };
+        var http = new HttpClient(new StubHandler(fake.Respond));
+        var m = new HrmMonitor(() => new HrmClient(http, new Uri("https://h.example"), () => "k"), clock);
+        await m.RefreshAsync(CancellationToken.None);
+        var json = m.Serialize();
+
+        var m2 = new HrmMonitor(() => null, new FakeClock(Now.AddDays(1)));
+        m2.Restore(json);
+        Assert.False(m2.View().HasData);
+    }
+}
