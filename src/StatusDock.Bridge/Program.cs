@@ -118,7 +118,7 @@ internal static class Program
     {
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatusDock", "data");
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatusDock.Data", "data");
             Directory.CreateDirectory(dir);
             var file = Path.Combine(dir, "claude-usage.json");
             var o = new JsonObject
@@ -139,7 +139,7 @@ internal static class Program
     {
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatusDock", "data");
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatusDock.Data", "data");
             var cfgFile = Path.Combine(dir, "statusline-chain.json");
             if (!File.Exists(cfgFile)) return null;
             var cfg = JsonNode.Parse(File.ReadAllText(cfgFile)) as JsonObject;

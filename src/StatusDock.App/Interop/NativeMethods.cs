@@ -191,6 +191,13 @@ public static partial class NativeMethods
     public static partial bool DeleteObject(nint obj);
 
     // ------------------------------------------------------------- restart / misc
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool K32EmptyWorkingSet(nint process);
+
+    [LibraryImport("kernel32.dll")]
+    public static partial nint GetCurrentProcess();
+
     [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
     public static partial int RegisterApplicationRestart(string? commandLine, uint flags);
 

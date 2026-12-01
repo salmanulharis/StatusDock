@@ -21,7 +21,7 @@ public sealed class AppPaths
 
     /// <summary>%LOCALAPPDATA%\StatusDock (shared with the installer root; data lives in sub-folders).</summary>
     public static AppPaths Default { get; } = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatusDock"));
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatusDock.Data"));
 
     public string Root { get; }
     public string DataDir => Path.Combine(Root, "data");

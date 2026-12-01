@@ -111,31 +111,37 @@ public static class BridgeDeployer
 
     public static bool Deploy(AppPaths paths, ILog log)
     {
+        // Prefer the file shipped next to StatusDock.exe (installer); fall back to the embedded copy (single-file portable).
+        byte[]? bytes = null;
         var src = SourcePath();
-        if (src is null) { log.Warn("Bridge executable not found next to StatusDock.exe"); return File.Exists(paths.BridgeExe); }
+        if (src is not null) bytes = File.ReadAllBytes(src);
+        else
+        {
+            using var res = typeof(BridgeDeployer).Assembly.GetManifestResourceStream("statusdock-bridge.exe");
+            if (res is not null)
+            {
+                using var ms = new MemoryStream();
+                res.CopyTo(ms);
+                bytes = ms.ToArray();
+            }
+        }
+        if (bytes is null) { log.Warn("Bridge executable not available in this build"); return File.Exists(paths.BridgeExe); }
+
         try
         {
             var dst = paths.BridgeExe;
-            if (File.Exists(dst) && Same(src, dst)) return true;
+            if (File.Exists(dst) && File.ReadAllBytes(dst).AsSpan().SequenceEqual(bytes)) return true;
             Directory.CreateDirectory(paths.BinDir);
             var tmp = dst + ".new";
-            File.Copy(src, tmp, true);
+            File.WriteAllBytes(tmp, bytes);
             File.Move(tmp, dst, true); // atomic replace; a running bridge keeps its old image
             log.Info("Bridge deployed to " + dst);
             return true;
         }
         catch (Exception ex)
         {
-            log.Warn("Bridge deploy failed", ex);
+            log.Warn("Bridge deploy failed (a hook may be running it right now; will retry next start)", ex);
             return File.Exists(paths.BridgeExe);
         }
-    }
-
-    private static bool Same(string a, string b)
-    {
-        var fa = new FileInfo(a);
-        var fb = new FileInfo(b);
-        if (fa.Length != fb.Length) return false;
-        return File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
     }
 }

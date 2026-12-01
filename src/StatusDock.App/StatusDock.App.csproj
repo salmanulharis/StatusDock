@@ -21,6 +21,9 @@
     <DebugType>embedded</DebugType>
     <PublishReadyToRun>true</PublishReadyToRun>
     <TieredPGO>true</TieredPGO>
+    <!-- Tray utility: favour a small footprint over GC throughput. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
 
   <!-- App.xaml is a Page: Program.Main (Velopack + single instance) is the entry point. -->
@@ -43,9 +46,10 @@
     <Resource Include="Assets\StatusDock-256.png" />
   </ItemGroup>
 
-  <!-- The bridge executable is shipped next to StatusDock.exe (published separately per RID by the build script). -->
+  <!-- The bridge executable ships next to StatusDock.exe AND is embedded, so a single-file portable exe can deploy it. -->
   <ItemGroup Condition="Exists('$(BridgeDir)statusdock-bridge.exe')">
     <None Include="$(BridgeDir)statusdock-bridge.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="statusdock-bridge.exe" />
+    <EmbeddedResource Include="$(BridgeDir)statusdock-bridge.exe" LogicalName="statusdock-bridge.exe" />
   </ItemGroup>
 
 </Project>

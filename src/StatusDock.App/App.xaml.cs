@@ -180,6 +180,14 @@ public partial class App : Application
     }
 
     private int _tick;
+    private int _hiddenTicks;
+
+    private static void TrimMemory()
+    {
+        GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
+        NativeMethods.K32EmptyWorkingSet(NativeMethods.GetCurrentProcess());
+    }
+
     private void OnUiTick()
     {
         var visible = _popup.IsOpen || (_dashboard?.IsVisible ?? false);
@@ -187,6 +195,10 @@ public partial class App : Application
         _tick++;
         // Live counters tick every second while visible; otherwise the tray refreshes every 30 s.
         if (visible || _tick % 30 == 0) RefreshNow();
+        // Background-only: hand unused pages back to Windows shortly after windows close, then every 10 minutes.
+        if (visible) _hiddenTicks = 0;
+        else if (++_hiddenTicks is 5 or 600) TrimMemory();
+        if (_hiddenTicks >= 600) _hiddenTicks = 6;
     }
 
     // ------------------------------------------------------------------ navigation

@@ -14,7 +14,7 @@ public static class Program
         // Velopack install/update/uninstall hooks run here and exit early when invoked by the installer.
         VelopackApp.Build()
             .OnAfterInstallFastCallback(_ => EnableStartupForInstall())
-            .OnBeforeUninstallFastCallback(_ => CleanUpForUninstall())
+            .OnBeforeUninstallFastCallback(_ => UninstallAll())
             .Run();
 
         if (args.Contains("--cleanup-integrations"))
@@ -63,5 +63,12 @@ public static class Program
             CredentialStore.Delete(CredentialStore.HrmTarget(settings.HrmOrigin));
         }
         catch (Exception ex) { log.Warn("Uninstall: credential cleanup failed", ex); }
+    }
+
+    /// <summary>Full uninstall also removes StatusDock's own per-user data (settings, caches, logs, bridge copy).</summary>
+    private static void UninstallAll()
+    {
+        CleanUpForUninstall();
+        try { Directory.Delete(AppPaths.Default.Root, recursive: true); } catch { /* files in use: best effort */ }
     }
 }
