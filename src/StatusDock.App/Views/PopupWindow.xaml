@@ -1,0 +1,212 @@
+<Window x:Class="StatusDock.App.Views.PopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="clr-namespace:StatusDock.App.Views"
+        Title="StatusDock" Width="360" SizeToContent="Height"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+        ShowActivated="False" Background="{DynamicResource SD.PopupBackground}"
+        FontFamily="{StaticResource SD.Font}" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        AutomationProperties.Name="StatusDock summary">
+    <Window.Resources>
+        <!-- Attendance widget -->
+        <DataTemplate x:Key="Widget.hrm">
+            <Button Style="{StaticResource SD.CardButton}" Margin="0,8,0,0"
+                    Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                    CommandParameter="attendance" AutomationProperties.Name="Attendance details">
+                <StackPanel DataContext="{Binding DataContext.Hrm, RelativeSource={RelativeSource AncestorType=Window}}">
+                    <DockPanel>
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                            <Ellipse Style="{StaticResource SD.Dot}" Fill="{Binding StatusBrush}" Margin="0,0,6,0"/>
+                            <TextBlock Text="{Binding StatusText}" Style="{StaticResource SD.Caption}"/>
+                        </StackPanel>
+                        <TextBlock Text="ATTENDANCE" Style="{StaticResource SD.SectionTitle}"/>
+                    </DockPanel>
+                    <Grid Margin="0,6,0,0" Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding WorkedText}" Style="{StaticResource SD.BigValue}"/>
+                            <TextBlock Text="{Binding TargetText}" Style="{StaticResource SD.Caption}" VerticalAlignment="Bottom" Margin="6,0,0,4"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding RemainingText}" Style="{StaticResource SD.Caption}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
+                    </Grid>
+                    <ProgressBar Style="{StaticResource SD.Progress}" Maximum="1" Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding StatusBrush}"
+                                 Margin="0,6,0,0" Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"
+                                 AutomationProperties.Name="Daily progress"/>
+                    <TextBlock Style="{StaticResource SD.Caption}" Margin="0,7,0,0" Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
+                        <Run Text="In"/> <Run Text="{Binding FirstInText, Mode=OneWay}" FontWeight="SemiBold"/>
+                        <Run Text="  ·  Last in"/> <Run Text="{Binding LastInText, Mode=OneWay}" FontWeight="SemiBold"/>
+                        <Run Text="  ·  Out"/> <Run Text="{Binding LastOutText, Mode=OneWay}" FontWeight="SemiBold"/>
+                    </TextBlock>
+                    <DockPanel Margin="0,4,0,0">
+                        <TextBlock Text="{Binding EtaText}" Style="{StaticResource SD.Muted}" DockPanel.Dock="Right"/>
+                        <TextBlock Text="{Binding SyncText}" Style="{StaticResource SD.Muted}"/>
+                    </DockPanel>
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
+        <!-- Claude usage widget -->
+        <DataTemplate x:Key="UsageRow">
+            <Grid Margin="0,6,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="58"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="44"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition/>
+                    <RowDefinition/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="{Binding ShortLabel}" Style="{StaticResource SD.Caption}" Grid.RowSpan="2" VerticalAlignment="Top" ToolTip="{Binding Label}"/>
+                <ProgressBar Grid.Column="1" Style="{StaticResource SD.Progress}" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
+                             Foreground="{Binding BarBrush}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Label}"/>
+                <TextBlock Grid.Column="2" Text="{Binding PercentText}" Style="{StaticResource SD.Body}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource SD.Muted}" Margin="0,2,0,0"
+                           Text="{Binding ResetText}"/>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Widget.claude-usage">
+            <Button Style="{StaticResource SD.CardButton}" Margin="0,8,0,0"
+                    Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                    CommandParameter="usage" AutomationProperties.Name="Claude usage details">
+                <StackPanel DataContext="{Binding DataContext.Usage, RelativeSource={RelativeSource AncestorType=Window}}">
+                    <TextBlock Text="CLAUDE USAGE" Style="{StaticResource SD.SectionTitle}"/>
+                    <ContentControl Content="{Binding FiveHour}" ContentTemplate="{StaticResource UsageRow}" Focusable="False"/>
+                    <ContentControl Content="{Binding Weekly}" ContentTemplate="{StaticResource UsageRow}" Focusable="False"/>
+                    <TextBlock Text="{Binding FiveHour.Note}" Style="{StaticResource SD.Muted}" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
+        <!-- Projects widget -->
+        <DataTemplate x:Key="Widget.projects">
+            <Button Style="{StaticResource SD.CardButton}" Margin="0,8,0,0"
+                    Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                    CommandParameter="projects" AutomationProperties.Name="Projects details">
+                <StackPanel DataContext="{Binding DataContext.Projects, RelativeSource={RelativeSource AncestorType=Window}}">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource SD.Caption}">
+                            <Run Text="{Binding ActiveProjects, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" active projects"/>
+                        </TextBlock>
+                        <TextBlock Text="PROJECTS" Style="{StaticResource SD.SectionTitle}"/>
+                    </DockPanel>
+                    <UniformGrid Columns="3" Margin="0,8,0,2">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Running}" Style="{StaticResource SD.BigValue}" FontSize="18"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Style="{StaticResource SD.Dot}" Fill="#22A35A" Margin="0,0,5,0"/>
+                                <TextBlock Text="Running" Style="{StaticResource SD.Caption}"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Waiting}" Style="{StaticResource SD.BigValue}" FontSize="18"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Style="{StaticResource SD.Dot}" Fill="#E59E0B" Margin="0,0,5,0"/>
+                                <TextBlock Text="Waiting" Style="{StaticResource SD.Caption}"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Responded}" Style="{StaticResource SD.BigValue}" FontSize="18"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Style="{StaticResource SD.Dot}" Fill="#3B82F6" Margin="0,0,5,0"/>
+                                <TextBlock Text="Responded" Style="{StaticResource SD.Caption}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </UniformGrid>
+                    <ItemsControl ItemsSource="{Binding Attention}" Margin="0,6,0,0" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Style="{StaticResource SD.Dot}" Fill="{Binding StateBrush}" Margin="0,0,8,0"/>
+                                    <TextBlock Grid.Column="1" Style="{StaticResource SD.Caption}" Foreground="{DynamicResource SD.Text}">
+                                        <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" — "/><Run Text="{Binding StateText, Mode=OneWay}"/><Run Text="{Binding BasisText, Mode=OneWay}"/>
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="2" Text="{Binding LastActivity}" Style="{StaticResource SD.Muted}" Margin="8,0,0,0"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="No Claude Code sessions detected" Style="{StaticResource SD.Muted}" Margin="0,4,0,0"
+                               Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}"/>
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Border BorderBrush="{DynamicResource SD.Stroke}" BorderThickness="1" Padding="12,12,12,10">
+        <StackPanel>
+            <!-- Header -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Image Source="/Assets/StatusDock-256.png" Width="22" Height="22" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="StatusDock" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource SD.Text}"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,1,0,0">
+                        <Ellipse Width="6" Height="6" Fill="{Binding OverallBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <TextBlock Text="{Binding OverallText}" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Text="{Binding NowText, StringFormat='  ·  {0}'}" Style="{StaticResource SD.Muted}"/>
+                    </StackPanel>
+                </StackPanel>
+                <Button Grid.Column="2" Style="{StaticResource SD.SubtleButton}" Command="{Binding NavigateCommand}" CommandParameter="settings"
+                        ToolTip="Settings" AutomationProperties.Name="Settings">
+                    <TextBlock Text="&#xE713;" Style="{StaticResource SD.Icon}"/>
+                </Button>
+            </Grid>
+
+            <!-- Setup hint -->
+            <Border Background="{DynamicResource SD.AccentSoft}" CornerRadius="6" Padding="10,7" Margin="0,10,0,0"
+                    Visibility="{Binding ShowSetup, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource SD.SubtleButton}" Padding="6,2"
+                            Command="{Binding NavigateCommand}" CommandParameter="connections">
+                        <TextBlock Text="Set up" Foreground="{DynamicResource SD.Accent}" FontWeight="SemiBold" FontSize="12"/>
+                    </Button>
+                    <TextBlock Text="Finish connecting your services" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Widgets (order and visibility are user-configurable) -->
+            <ItemsControl ItemsSource="{Binding Widgets}" Focusable="False">
+                <ItemsControl.ItemTemplateSelector>
+                    <v:WidgetTemplateSelector/>
+                </ItemsControl.ItemTemplateSelector>
+                <ItemsControl.ItemContainerStyle>
+                    <Style TargetType="ContentPresenter">
+                        <Setter Property="Visibility" Value="{Binding Visible, Converter={StaticResource BoolToVis}}"/>
+                    </Style>
+                </ItemsControl.ItemContainerStyle>
+            </ItemsControl>
+
+            <!-- Footer -->
+            <UniformGrid Columns="3" Margin="0,10,0,0">
+                <Button Style="{StaticResource SD.SubtleButton}" Command="{Binding RefreshAllCommand}" AutomationProperties.Name="Refresh">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE72C;" Style="{StaticResource SD.Icon}" FontSize="12" Margin="0,0,6,0"/>
+                        <TextBlock Text="Refresh" FontSize="12"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource SD.SubtleButton}" Command="{Binding NavigateCommand}" CommandParameter="overview" AutomationProperties.Name="Open dashboard">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8A7;" Style="{StaticResource SD.Icon}" FontSize="12" Margin="0,0,6,0"/>
+                        <TextBlock Text="Dashboard" FontSize="12"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource SD.SubtleButton}" Command="{Binding NavigateCommand}" CommandParameter="settings" AutomationProperties.Name="Open settings">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE713;" Style="{StaticResource SD.Icon}" FontSize="12" Margin="0,0,6,0"/>
+                        <TextBlock Text="Settings" FontSize="12"/>
+                    </StackPanel>
+                </Button>
+            </UniformGrid>
+        </StackPanel>
+    </Border>
+</Window>

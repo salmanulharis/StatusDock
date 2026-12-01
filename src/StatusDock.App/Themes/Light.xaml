@@ -1,0 +1,21 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="SD.Background" Color="#F3F4F6"/>
+    <SolidColorBrush x:Key="SD.PopupBackground" Color="#F9FAFB"/>
+    <SolidColorBrush x:Key="SD.Surface" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="SD.SurfaceHover" Color="#F3F6FB"/>
+    <SolidColorBrush x:Key="SD.SurfaceAlt" Color="#F1F3F6"/>
+    <SolidColorBrush x:Key="SD.Stroke" Color="#E3E6EB"/>
+    <SolidColorBrush x:Key="SD.StrokeStrong" Color="#CBD2DB"/>
+    <SolidColorBrush x:Key="SD.Text" Color="#111827"/>
+    <SolidColorBrush x:Key="SD.TextSecondary" Color="#4B5563"/>
+    <SolidColorBrush x:Key="SD.TextTertiary" Color="#6B7280"/>
+    <SolidColorBrush x:Key="SD.Accent" Color="#2563EB"/>
+    <SolidColorBrush x:Key="SD.AccentSoft" Color="#E6EEFD"/>
+    <SolidColorBrush x:Key="SD.Track" Color="#E5E7EB"/>
+    <SolidColorBrush x:Key="SD.NavSelected" Color="#E8EEF9"/>
+    <SolidColorBrush x:Key="SD.WarnSoft" Color="#FEF3C7"/>
+    <SolidColorBrush x:Key="SD.WarnText" Color="#92400E"/>
+    <SolidColorBrush x:Key="SD.ErrorSoft" Color="#FEE2E2"/>
+    <SolidColorBrush x:Key="SD.ErrorText" Color="#991B1B"/>
+</ResourceDictionary>

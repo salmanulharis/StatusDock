@@ -183,6 +183,20 @@ public class SessionTrackerTests
     }
 
     [Fact]
+    public void Cli_only_session_never_gets_an_inferred_interrupt()
+    {
+        // No hooks installed: busy → idle could be a normal finish or an interrupt; neither is claimed.
+        _t.ApplyAgentsSnapshot([new AgentEntry("q", 1, @"C:\work\q", null, null, null, "busy", null, null)], _ => true);
+        Assert.Equal(SessionState.Running, S("q").State);
+        var idle = new[] { new AgentEntry("q", 1, @"C:\work\q", null, null, null, "idle", null, null) };
+        _t.ApplyAgentsSnapshot(idle, _ => true);
+        _clock.Advance(TimeSpan.FromSeconds(10));
+        _t.ApplyAgentsSnapshot(idle, _ => true);
+        Assert.Equal(SessionState.Idle, S("q").State);
+        Assert.DoesNotContain(_transitions, x => x.To == SessionState.Interrupted);
+    }
+
+    [Fact]
     public void Missing_session_with_dead_process_becomes_disconnected_immediately()
     {
         Hook("a", "UserPromptSubmit", pid: 4242);

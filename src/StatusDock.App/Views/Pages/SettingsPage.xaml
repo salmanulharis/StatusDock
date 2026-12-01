@@ -1,0 +1,171 @@
+<UserControl x:Class="StatusDock.App.Views.Pages.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="Margin" Value="0,6,0,0"/>
+            <Setter Property="Foreground" Value="{DynamicResource SD.Text}"/>
+        </Style>
+        <Style x:Key="Row" TargetType="Grid">
+            <Setter Property="Margin" Value="0,8,0,0"/>
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,24">
+        <StackPanel MaxWidth="820">
+            <TextBlock Text="Settings" Style="{StaticResource SD.Title}"/>
+            <TextBlock Text="Changes are saved automatically." Style="{StaticResource SD.Caption}" Margin="0,2,0,0"/>
+
+            <!-- General -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,16,0,0" Padding="20">
+                <StackPanel DataContext="{Binding Settings}">
+                    <TextBlock Text="GENERAL" Style="{StaticResource SD.SectionTitle}"/>
+                    <CheckBox Content="Launch StatusDock when I sign in to Windows" IsChecked="{Binding LaunchAtStartup}"/>
+                    <CheckBox Content="Show the dashboard when StatusDock starts manually" IsChecked="{Binding ShowDashboardOnLaunch}"/>
+                    <CheckBox Content="Show notifications" IsChecked="{Binding NotificationsEnabled}"/>
+                    <CheckBox Content="Don't notify about a project while its Cursor / VS Code window is focused" IsChecked="{Binding QuietWhenEditorFocused}"/>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Theme" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="ThemeCombo" Grid.Column="1" SelectedItem="{Binding Theme}" AutomationProperties.Name="Theme"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Taskbar & widgets -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="TASKBAR &amp; POPUP" Style="{StaticResource SD.SectionTitle}"/>
+                    <StackPanel DataContext="{Binding Settings}">
+                        <CheckBox Content="Open the popup when hovering over the tray icon (otherwise click to open)" IsChecked="{Binding HoverOpensPopup}"/>
+                        <CheckBox Content="Show attendance progress and session alerts on the tray icon" IsChecked="{Binding TrayIconShowsProgress}"/>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Extra hover delay (ms)" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <TextBox Grid.Column="1" Text="{Binding HoverDelayMs, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Hover delay in milliseconds"/>
+                        </Grid>
+                    </StackPanel>
+                    <TextBlock Text="Popup widgets" Style="{StaticResource SD.CardTitle}" FontSize="13" Margin="0,16,0,4"/>
+                    <ItemsControl ItemsSource="{Binding Widgets}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <CheckBox Content="{Binding Title}" IsChecked="{Binding Visible}" Margin="0" Click="WidgetVisibility_Click"/>
+                                    <Button Grid.Column="1" Style="{StaticResource SD.SubtleButton}" ToolTip="Move up" AutomationProperties.Name="Move up"
+                                            Command="{Binding DataContext.MoveWidgetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding Id, StringFormat='{}{0}:up'}">
+                                        <TextBlock Text="&#xE70E;" Style="{StaticResource SD.Icon}" FontSize="12"/>
+                                    </Button>
+                                    <Button Grid.Column="2" Style="{StaticResource SD.SubtleButton}" ToolTip="Move down" AutomationProperties.Name="Move down"
+                                            Command="{Binding DataContext.MoveWidgetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding Id, StringFormat='{}{0}:down'}">
+                                        <TextBlock Text="&#xE70D;" Style="{StaticResource SD.Icon}" FontSize="12"/>
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- HRM -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel DataContext="{Binding Settings}">
+                    <TextBlock Text="ATTENDANCE (HRM)" Style="{StaticResource SD.SectionTitle}"/>
+                    <CheckBox Content="Monitor HRM attendance" IsChecked="{Binding HrmEnabled}"/>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Daily target (hours)" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1" Text="{Binding HrmTargetMinutes, Converter={StaticResource MinutesToHours}, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Daily target in hours"/>
+                    </Grid>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Sync every (minutes)" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1" Text="{Binding HrmSyncMinutes, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Sync interval in minutes"/>
+                    </Grid>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="'Almost there' alert (minutes before)" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1" Text="{Binding HrmApproachMinutes, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Approaching target alert minutes"/>
+                    </Grid>
+                    <TextBlock Text="Notify me when" Style="{StaticResource SD.Caption}" Margin="0,12,0,0"/>
+                    <CheckBox Content="My shift starts" IsChecked="{Binding NotifyShiftStarted}"/>
+                    <CheckBox Content="My shift ends" IsChecked="{Binding NotifyShiftEnded}"/>
+                    <CheckBox Content="I'm approaching the daily target" IsChecked="{Binding NotifyApproachingTarget}"/>
+                    <CheckBox Content="I reach the daily target" IsChecked="{Binding NotifyTargetReached}"/>
+                    <CheckBox Content="The HRM key is rejected (expired or revoked)" IsChecked="{Binding NotifyHrmAuthExpired}"/>
+                    <CheckBox Content="Attendance sync keeps failing" IsChecked="{Binding NotifyHrmSyncErrors}"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Claude -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel DataContext="{Binding Settings}">
+                    <TextBlock Text="CLAUDE USAGE" Style="{StaticResource SD.SectionTitle}"/>
+                    <CheckBox Content="Monitor subscription usage" IsChecked="{Binding ClaudeUsageEnabled}"/>
+                    <CheckBox Content="Notify when a usage window crosses a threshold" IsChecked="{Binding NotifyUsageThresholds}"/>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Thresholds (%, comma separated)" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <TextBox x:Name="ThresholdBox" Grid.Column="1" LostFocus="Thresholds_LostFocus" AutomationProperties.Name="Usage thresholds"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Projects -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel DataContext="{Binding Settings}">
+                    <TextBlock Text="CLAUDE CODE PROJECTS" Style="{StaticResource SD.SectionTitle}"/>
+                    <CheckBox Content="Monitor Claude Code sessions" IsChecked="{Binding ProjectsEnabled}"/>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Open projects in" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="EditorCombo" Grid.Column="1" SelectedItem="{Binding Editor}" AutomationProperties.Name="Editor"/>
+                    </Grid>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Show 'Responded' as idle after (min)" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1" Text="{Binding RespondedShownAsIdleAfterMinutes, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Responded shown as idle after minutes"/>
+                    </Grid>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Keep ended sessions for (hours)" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1" Text="{Binding ActivityRetentionHours, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Activity retention hours"/>
+                    </Grid>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Excluded folders (one per line)" Style="{StaticResource SD.Caption}" VerticalAlignment="Top" Margin="0,4,0,0"/>
+                        <TextBox x:Name="ExcludedBox" Grid.Column="1" AcceptsReturn="True" MinHeight="60" TextWrapping="NoWrap" LostFocus="Excluded_LostFocus"
+                                 AutomationProperties.Name="Excluded folders"/>
+                    </Grid>
+                    <TextBlock Text="Notify me when" Style="{StaticResource SD.Caption}" Margin="0,12,0,0"/>
+                    <CheckBox Content="A session is waiting for my input or permission" IsChecked="{Binding NotifyWaiting}"/>
+                    <CheckBox Content="Claude finishes responding" IsChecked="{Binding NotifyResponded}"/>
+                    <CheckBox Content="Claude completes its task list" IsChecked="{Binding NotifyCompleted}"/>
+                    <CheckBox Content="A background task or subagent finishes" IsChecked="{Binding NotifyBackgroundCompleted}"/>
+                    <CheckBox Content="A session is interrupted or stops with an error" IsChecked="{Binding NotifyInterrupted}"/>
+                    <CheckBox Content="A session disconnects (process exited)" IsChecked="{Binding NotifyDisconnected}"/>
+                </StackPanel>
+            </Border>
+
+            <!-- About / updates -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,20" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="ABOUT &amp; UPDATES" Style="{StaticResource SD.SectionTitle}"/>
+                    <TextBlock Style="{StaticResource SD.Body}" Margin="0,6,0,0">
+                        <Run Text="StatusDock"/> <Run Text="{Binding Version, Mode=OneWay}"/>
+                    </TextBlock>
+                    <Grid Style="{StaticResource Row}" DataContext="{Binding Settings}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Update feed (URL or folder)" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1" Text="{Binding UpdateFeed, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Update feed"/>
+                    </Grid>
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button Style="{StaticResource SD.Button}" Content="Check for updates" Click="CheckUpdates_Click"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="UpdateStatus" Style="{StaticResource SD.Caption}" Margin="0,8,0,0" TextWrapping="Wrap" TextTrimming="None"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

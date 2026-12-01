@@ -81,6 +81,8 @@ public sealed class SessionInfo
     public int SubagentsCompleted { get; set; }
     public DateTimeOffset? PendingIdleSince { get; set; }
     public int AbsentCount { get; set; }
+    /// <summary>Hook events received for this session (0 = only CLI data; interrupts are then never inferred).</summary>
+    public int HookEvents { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
 
     public bool IsLive => State is not (SessionState.Ended or SessionState.Disconnected);

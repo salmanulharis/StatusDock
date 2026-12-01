@@ -53,7 +53,7 @@ public static class BridgeProtocol
                     CopyScalar(bo, t, "type", 32);
                     CopyScalar(bo, t, "id", 64);
                 }
-                arr.Add(t);
+                arr.Add((JsonNode)t);
                 if (arr.Count >= 50) break;
             }
             o["background_tasks"] = arr;

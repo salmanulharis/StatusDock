@@ -1,0 +1,129 @@
+<UserControl x:Class="StatusDock.App.Views.Pages.AttendancePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,24">
+        <StackPanel MaxWidth="1000" DataContext="{Binding Hrm}">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SD.Button}" Content="Refresh" Margin="0,0,8,0"
+                            Command="{Binding DataContext.RefreshAllCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                    <Button Style="{StaticResource SD.Button}" Content="Open HRM website"
+                            Command="{Binding DataContext.OpenHrmWebsiteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="Attendance" Style="{StaticResource SD.Title}"/>
+                    <TextBlock Text="{Binding SyncText}" Style="{StaticResource SD.Caption}" Margin="0,2,0,0"/>
+                </StackPanel>
+            </DockPanel>
+
+            <Border Style="{StaticResource SD.Card}" Margin="0,16,0,0" Background="{DynamicResource SD.ErrorSoft}" BorderThickness="0"
+                    Visibility="{Binding ErrorText, Converter={StaticResource NotEmptyToVis}}">
+                <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource SD.ErrorText}" TextWrapping="Wrap"/>
+            </Border>
+
+            <Border Style="{StaticResource SD.Card}" Margin="0,16,0,0" Visibility="{Binding IsConfigured, Converter={StaticResource InverseBoolToVis}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource SD.AccentButton}" Content="Connect HRM" VerticalAlignment="Center"
+                            Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="connections"/>
+                    <TextBlock Style="{StaticResource SD.Body}" Margin="0,0,16,0"
+                               Text="HRM is not connected. StatusDock reads attendance with a personal API key that has only the attendance.read scope — it never punches in or out."/>
+                </DockPanel>
+            </Border>
+
+            <Grid Margin="0,16,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.2*"/>
+                    <ColumnDefinition Width="14"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Today -->
+                <Border Style="{StaticResource SD.Card}" Padding="20">
+                    <StackPanel>
+                        <DockPanel>
+                            <Border DockPanel.Dock="Right" CornerRadius="10" Padding="10,3" Background="{DynamicResource SD.SurfaceAlt}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Style="{StaticResource SD.Dot}" Fill="{Binding StatusBrush}" Margin="0,0,6,0"/>
+                                    <TextBlock Text="{Binding StatusText}" Foreground="{DynamicResource SD.Text}" FontWeight="SemiBold" FontSize="12"/>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="TODAY" Style="{StaticResource SD.SectionTitle}"/>
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <TextBlock Text="{Binding WorkedText}" Style="{StaticResource SD.BigValue}" FontSize="40"/>
+                            <TextBlock Text="{Binding TargetText}" Style="{StaticResource SD.Caption}" FontSize="14" VerticalAlignment="Bottom" Margin="10,0,0,9"/>
+                        </StackPanel>
+                        <ProgressBar Style="{StaticResource SD.Progress}" Height="8" Maximum="1" Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding StatusBrush}" Margin="0,10,0,0"/>
+                        <DockPanel Margin="0,8,0,0">
+                            <TextBlock Text="{Binding EtaText}" Style="{StaticResource SD.Caption}" DockPanel.Dock="Right"/>
+                            <TextBlock Text="{Binding RemainingText}" Style="{StaticResource SD.Caption}"/>
+                        </DockPanel>
+                        <UniformGrid Columns="4" Margin="0,18,0,0">
+                            <StackPanel><TextBlock Text="First in" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding FirstInText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
+                            <StackPanel><TextBlock Text="Last in" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding LastInText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
+                            <StackPanel><TextBlock Text="Last out" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding LastOutText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
+                            <StackPanel><TextBlock Text="Punches" Style="{StaticResource SD.Muted}"/><TextBlock Text="{Binding PunchCountText}" Style="{StaticResource SD.CardTitle}"/></StackPanel>
+                        </UniformGrid>
+                        <TextBlock Style="{StaticResource SD.Muted}" Margin="0,16,0,0" TextWrapping="Wrap" TextTrimming="None"
+                                   Text="Worked time uses HRM's own settled minutes (completed in→out pairs, so breaks are excluded) plus the currently open period. Expected completion assumes you stay punched in."/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Punches -->
+                <Border Grid.Column="2" Style="{StaticResource SD.Card}" Padding="20">
+                    <StackPanel>
+                        <TextBlock Text="TODAY'S PUNCHES" Style="{StaticResource SD.SectionTitle}"/>
+                        <ItemsControl ItemsSource="{Binding Punches}" Margin="0,10,0,0" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,4">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="60"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" Foreground="{DynamicResource SD.Text}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Value}" Style="{StaticResource SD.Caption}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding PunchesNote}" Style="{StaticResource SD.Muted}" TextWrapping="Wrap" TextTrimming="None" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Recent days -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="RECENT DAYS" Style="{StaticResource SD.SectionTitle}"/>
+                    <Grid Margin="0,10,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110"/><ColumnDefinition Width="110"/><ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="70"/><ColumnDefinition Width="70"/><ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Date" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Grid.Column="1" Text="Status" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Grid.Column="2" Text="Worked" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Grid.Column="3" Text="In" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Grid.Column="4" Text="Out" Style="{StaticResource SD.Muted}"/>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding History}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="110"/><ColumnDefinition Width="110"/><ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="70"/><ColumnDefinition Width="70"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Date}" Foreground="{DynamicResource SD.Text}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Status}" Style="{StaticResource SD.Caption}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Worked}" Foreground="{DynamicResource SD.Text}" FontWeight="SemiBold"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding FirstIn}" Style="{StaticResource SD.Caption}"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding LastOut}" Style="{StaticResource SD.Caption}"/>
+                                    <ProgressBar Grid.Column="5" Style="{StaticResource SD.Progress}" Maximum="1" Value="{Binding Progress, Mode=OneWay}" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

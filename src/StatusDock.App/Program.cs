@@ -1,0 +1,67 @@
+using StatusDock.App.Services;
+using StatusDock.Core.Common;
+using StatusDock.Core.Integration;
+using StatusDock.Core.Settings;
+using Velopack;
+
+namespace StatusDock.App;
+
+public static class Program
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        // Velopack install/update/uninstall hooks run here and exit early when invoked by the installer.
+        VelopackApp.Build()
+            .OnAfterInstallFastCallback(_ => EnableStartupForInstall())
+            .OnBeforeUninstallFastCallback(_ => CleanUpForUninstall())
+            .Run();
+
+        if (args.Contains("--cleanup-integrations"))
+        {
+            // Lets a portable user (or support) remove everything StatusDock added to other apps.
+            CleanUpForUninstall();
+            return 0;
+        }
+
+        using var instance = SingleInstance.TryAcquire(popupRequest: args.Contains("--popup"));
+        if (instance is null) return 0; // another instance was asked to show itself
+
+        var app = new App(instance, background: args.Contains("--background"));
+        app.InitializeComponent();
+        return app.Run();
+    }
+
+    /// <summary>Installed copies launch at sign-in by default (the user can turn it off in Settings).</summary>
+    private static void EnableStartupForInstall()
+    {
+        try
+        {
+            AppPaths.Default.EnsureCreated();
+            var settings = AppSettings.Load(AppPaths.Default.SettingsFile);
+            settings.LaunchAtStartup = true;
+            settings.Save(AppPaths.Default.SettingsFile);
+            AutoStart.Set(true);
+        }
+        catch { /* never fail the installer */ }
+    }
+
+    /// <summary>Remove only what StatusDock added: Claude Code hooks/status line, autostart entry and the stored HRM key.</summary>
+    private static void CleanUpForUninstall()
+    {
+        var log = new FileLog(AppPaths.Default.LogsDir);
+        try
+        {
+            var r = new ClaudeSettingsIntegration(ClaudeSettingsIntegration.DefaultSettingsPath(), AppPaths.Default).Uninstall();
+            log.Info("Uninstall: Claude integration — " + r.Message);
+        }
+        catch (Exception ex) { log.Warn("Uninstall: Claude integration cleanup failed", ex); }
+        try { AutoStart.Set(false); } catch (Exception ex) { log.Warn("Uninstall: autostart cleanup failed", ex); }
+        try
+        {
+            var settings = AppSettings.Load(AppPaths.Default.SettingsFile);
+            CredentialStore.Delete(CredentialStore.HrmTarget(settings.HrmOrigin));
+        }
+        catch (Exception ex) { log.Warn("Uninstall: credential cleanup failed", ex); }
+    }
+}

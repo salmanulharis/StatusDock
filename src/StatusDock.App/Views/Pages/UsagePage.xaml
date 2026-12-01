@@ -1,0 +1,87 @@
+<UserControl x:Class="StatusDock.App.Views.Pages.UsagePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,24">
+        <StackPanel MaxWidth="1000" DataContext="{Binding Usage}">
+            <TextBlock Text="Claude usage" Style="{StaticResource SD.Title}"/>
+            <TextBlock Text="{Binding SourceText}" Style="{StaticResource SD.Caption}" Margin="0,2,0,0" TextWrapping="Wrap" TextTrimming="None"/>
+
+            <!-- Subscription limits -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,16,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="SUBSCRIPTION LIMITS" Style="{StaticResource SD.SectionTitle}"/>
+                    <TextBlock Style="{StaticResource SD.Muted}" Margin="0,2,0,6" TextWrapping="Wrap" TextTrimming="None"
+                               Text="Your Claude plan's usage windows, exactly as reported by Claude Code. Values are never estimated; missing windows are shown as unavailable."/>
+                    <ItemsControl ItemsSource="{Binding Windows}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="200"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Label}" Style="{StaticResource SD.CardTitle}" FontSize="13"/>
+                                        <TextBlock Text="{Binding Note}" Style="{StaticResource SD.Muted}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0">
+                                        <ProgressBar Style="{StaticResource SD.Progress}" Height="8" Maximum="100" Value="{Binding Percent, Mode=OneWay}" Foreground="{Binding BarBrush}"
+                                                     AutomationProperties.Name="{Binding Label}"/>
+                                        <TextBlock Text="{Binding ResetText}" Style="{StaticResource SD.Muted}" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="2" Text="{Binding PercentText}" Style="{StaticResource SD.BigValue}" FontSize="20" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Per-session statistics -->
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="ACTIVE SESSION STATISTICS" Style="{StaticResource SD.SectionTitle}"/>
+                    <TextBlock Style="{StaticResource SD.Muted}" Margin="0,2,0,8" TextWrapping="Wrap" TextTrimming="None"
+                               Text="Context is per-session context-window use. Cost is Claude Code's client-side estimate at list price — it is not your subscription usage and not your bill."/>
+                    <Grid Margin="0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="140"/><ColumnDefinition Width="80"/><ColumnDefinition Width="90"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Project" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Grid.Column="1" Text="Session" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Grid.Column="2" Text="Model" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Grid.Column="3" Text="Context" Style="{StaticResource SD.Muted}"/>
+                        <TextBlock Grid.Column="4" Text="Est. cost" Style="{StaticResource SD.Muted}"/>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding SessionStats}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="140"/><ColumnDefinition Width="80"/><ColumnDefinition Width="90"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Project}" Foreground="{DynamicResource SD.Text}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Session}" Style="{StaticResource SD.Caption}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Model}" Style="{StaticResource SD.Caption}"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding Context}" Style="{StaticResource SD.Caption}"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding Cost}" Style="{StaticResource SD.Caption}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Style="{StaticResource SD.Muted}" Text="Session statistics appear once Claude Code reports them through the status line."
+                               Visibility="{Binding HasAnyData, Converter={StaticResource InverseBoolToVis}}" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="NOT AVAILABLE FROM SUPPORTED SOURCES" Style="{StaticResource SD.SectionTitle}"/>
+                    <TextBlock Style="{StaticResource SD.Caption}" Margin="0,6,0,0" TextWrapping="Wrap" TextTrimming="None"
+                               Text="Plan name and extra-usage credit balance are not part of Claude Code's documented status-line data, so StatusDock does not show them. StatusDock never reads your Claude login tokens or calls private endpoints."/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

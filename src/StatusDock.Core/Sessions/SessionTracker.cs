@@ -82,6 +82,7 @@ public sealed class SessionTracker
             if (!string.IsNullOrEmpty(m.Model)) s.Model = m.Model;
             s.LastActivityAt = Max(s.LastActivityAt, m.At);
             s.LastEvent = m.EventName;
+            s.HookEvents++;
             s.AbsentCount = 0;
             if (s.State == SessionState.Ended && m.EventName != "SessionStart") return; // late event after end
 
@@ -281,7 +282,15 @@ public sealed class SessionTracker
             case "idle" or "ready":
                 if (s.State is SessionState.Running or SessionState.Waiting)
                 {
-                    if (s.PendingIdleSince is null) s.PendingIdleSince = now;
+                    if (s.HookEvents == 0)
+                    {
+                        // No hook data for this session (integration not enabled): a finished turn and an interrupt look
+                        // identical from the CLI, so claim neither — just report what is known.
+                        s.PendingIdleSince = null;
+                        Set(s, SessionState.Idle, StateBasis.Reconciled, now, "Turn ended (enable hooks for details)",
+                            ActivityKind.Running, "Idle", t, log: false);
+                    }
+                    else if (s.PendingIdleSince is null) s.PendingIdleSince = now;
                     else if (now - s.PendingIdleSince >= InterruptConfirmDelay)
                     {
                         s.PendingIdleSince = null;
