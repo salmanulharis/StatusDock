@@ -128,6 +128,15 @@ public static class TimeFormat
         return $"{(int)t.TotalDays}d {t.Hours}h";
     }
 
+    /// <summary>Elapsed time for something ongoing, with seconds under an hour so it visibly ticks ("2m 05s").</summary>
+    public static string Elapsed(TimeSpan t)
+    {
+        if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+        if (t.TotalMinutes < 1) return $"{(int)t.TotalSeconds}s";
+        if (t.TotalHours < 1) return $"{(int)t.TotalMinutes}m {t.Seconds:D2}s";
+        return Duration(t);
+    }
+
     public static string Minutes(int minutes) => $"{minutes / 60}h {Math.Abs(minutes % 60):D2}m";
 
     public static string Ago(DateTimeOffset at, DateTimeOffset now)

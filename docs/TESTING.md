@@ -1,4 +1,4 @@
-# StatusDock 0.1.2 test report
+# StatusDock test report (0.1.2, updated for 0.1.3)
 
 **Test machine:**
 - Windows 11 Pro (build 26300), x64, with two 1920×1080 monitors at 100 %.
@@ -15,7 +15,7 @@ Every result carries one of these labels:
 
 ## 1. Automated tests (SIMULATED)
 
-`dotnet test tests/StatusDock.Core.Tests`: **123 passed, 0 failed**.
+`dotnet test tests/StatusDock.Core.Tests`: **142 passed, 0 failed** (0.1.3).
 
 | Area | What is covered |
 |---|---|
@@ -69,7 +69,33 @@ Every result carries one of these labels:
 | `--demo --demo-dir <real data folder>` | **REAL ✅** refused with a message, exit code 2, nothing written to the real folder |
 | Documentation screenshots | Regenerated with `--demo`; reviewed and contain only invented data. Screenshots showing other installed apps' tray icons were removed. |
 
-## 5. Not yet tested
+## 5. Live monitoring fixes (0.1.3)
+
+**Root causes found:**
+- **Usage stopped updating.** Usage arrived only through the status line. The Cursor / VS Code panel never runs the status line, so values updated only when Claude Code was used in a terminal, and showed "Last updated 1h 11m ago".
+- **Session corrections waited for the next poll.** With hooks enabled, `claude agents` was polled only every 60–300 s, so anything a hook missed waited that long; for example, a permission prompt answered without a tool event.
+- **"0 Running" beside "1 running in the background".** The background count is the task list Claude Code reports when a turn ends. It belongs to sessions that are no longer *Running*, and the popup labelled it as "running in the background". Live subagents were also counted as "tasks", with the task list's report age.
+- **Times didn't describe the current state.** Session rows showed the time since the last hook, so a session working through a long tool call read "5m ago". A StatusDock restart also reset "working since" times.
+- **Stale usage looked like a general fault.** The overall status said "Some data is stale" whenever usage was old, even when attendance and sessions were current.
+
+| Check | Result |
+|---|---|
+| 19 new unit tests: a cached repeat of the usage report is not shown as fresh; /usage report parsing (including that its text output is never kept), refresh policy (gap, backoff, on view, after a turn, on reset), reconciliation of a missed or answered prompt, one state per session, tasks vs subagents vs background agents, restart keeps start times | **SIMULATED ✅** |
+| `claude -p /usage` (Claude Code 2.1.333) | **LIVE ✅** handled locally: `num_turns` 0, `total_cost_usd` 0, structured `usage_report` with 5-hour and weekly percentages and reset times; no hooks fired (`--setting-sources ""`); about 4–7 s wall time and about 4 s CPU at below-normal priority |
+| Usage refresh in the app | **LIVE ✅** refreshed after turns ended and when the popup was opened, even for one second (refresh finished 5 s later); the popup showed fresh 5-hour and weekly values ("Updated 1m ago") with no terminal session |
+| Session status latency, 6 minutes across several Cursor sessions (Claude Code's own status timestamps vs StatusDock's transition log) | **LIVE ✅** 12 of 12 changes reflected; hook-driven changes in 0.07–0.4 s; a permission prompt answered without a hook event was corrected by reconciliation in 0.6 s |
+| StatusDock's own /usage run during that window | **LIVE ✅** its short-lived session never appeared in the session list |
+| Subagent in a Cursor session | **LIVE ✅** start and stop tracked; shown as a subagent, separately from background tasks |
+| Restart while a session was working | **LIVE ✅** the session showed "working 9m 24s" (its real start), not the time since StatusDock restarted |
+| Overall status with older usage values | **SIMULATED ✅** shows "Last known values" on the usage widget only |
+| Demo mode (0.1.3) | **REAL ✅** no watcher, no /usage run, no child processes, 0 outbound connections; real settings, Claude settings and HRM credential unchanged |
+| No inference tokens (pre-release check, the exact command StatusDock runs) | **LIVE ✅** `num_turns` 0, `total_cost_usd` 0, input/output/cache tokens 0, no model usage, 0 ms API time |
+| Network blocked (dead proxy, unresolvable proxy) | **LIVE ✅** no error, no tokens; Claude Code answers from its **cached** report (identical values and reset timestamps to the microsecond). Found before release and fixed: a cached repeat now keeps its original update time, so it is never shown as just updated, and repeats back off up to 16 min |
+| Memory and CPU, 10 minutes with several active Cursor sessions | **LIVE ✅** private memory flat at 288–293 MB (no growth); working set trimmed back to 36–63 MB; handles 865–916; threads 47–53; CPU 1.13 % of one core |
+| Settings, HRM key, Claude integration, taskbar preferences after the update | **LIVE ✅** `settings.json` not rewritten; HRM key present and attendance syncing; Claude `settings.json` unchanged (14 hooks plus status line); strip on, Compact, same items and order |
+| Resource use, 3 minutes steady state | **LIVE** 2.25 % of one core for StatusDock itself over 3 minutes, including a popup open; the usage report adds about 4 s of CPU per run in a separate low-priority process, which works out to under 1 % of a core while Claude is in use |
+
+## 6. Not yet tested
 
 | Item | Why |
 |---|---|
@@ -82,7 +108,7 @@ Every result carries one of these labels:
 | Upgrade 0.1.1 → 0.1.2 and uninstall **after** connecting HRM and Claude | Intentionally not repeated: uninstalling would remove the user's live connections (the mechanism was tested in R6–R8) |
 | ARM64 run, Windows 10 | No such hardware or OS available |
 
-## 6. Release packaging (v0.1.2)
+## 7. Release packaging (v0.1.2)
 
 | Check | Result |
 |---|---|

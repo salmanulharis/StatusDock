@@ -13,7 +13,7 @@ It ships with three integrations:
 | Integration | What you see | How StatusDock gets the data |
 |---|---|---|
 | **HRM attendance** | On/off shift, live worked hours, progress toward your daily target, expected finish time, first punch-in / latest punch-in / latest punch-out, punch history, recent days | The HRM public REST API (`/api/v1`), called **read-only** with a personal API key, using only the three personal endpoints (`/me/status`, `/attendance`, `/attendance/punches`) |
-| **Claude usage** | 5-hour and weekly subscription usage, reset countdowns, per-session model / context / estimated cost | Claude Code's documented status-line `rate_limits` data (see [the limitation below](#claude-usage-and-the-cursor--vs-code-panel)) |
+| **Claude usage** | 5-hour and weekly subscription usage, reset countdowns, per-session model / context / estimated cost | Claude Code's local `/usage` report (no prompt, no tokens) and its status-line `rate_limits` data (see [how usage stays up to date](#how-claude-usage-stays-up-to-date)) |
 | **Claude Code projects** | Every Claude Code session grouped by project: Running, Busy, Waiting for you, Idle, Responded, Completed, Background, Interrupted, Disconnected, Unknown | Claude Code hooks for events, plus the documented `claude agents --json --all` session list |
 
 StatusDock is built so more integrations can be added later (GitHub, cloud, system stats and so on). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -26,8 +26,8 @@ Download the latest ZIP from the repository's **Releases** page, extract it, and
 
 | ZIP | For |
 |---|---|
-| `StatusDock-v0.1.2-win-x64.zip` | Most Windows PCs (Intel or AMD) |
-| `StatusDock-v0.1.2-win-arm64.zip` | Windows on ARM |
+| `StatusDock-v0.1.3-win-x64.zip` | Most Windows PCs (Intel or AMD) |
+| `StatusDock-v0.1.3-win-arm64.zip` | Windows on ARM |
 
 | Program in the ZIP | Use it when |
 |---|---|
@@ -38,7 +38,7 @@ The ARM64 ZIP contains the same two programs with an `-arm64` suffix.
 
 Windows SmartScreen may warn that the publisher is unknown, because the builds are **not code-signed**. Choose **More info › Run anyway**. Each release includes `SHA256SUMS.txt` so you can check the download first.
 
-Supported systems: Windows 11, and Windows 10 1809 or later (x64 or ARM64). Version 0.1.2 is a pre-release: it has been tested on Windows 11 x64 only.
+Supported systems: Windows 11, and Windows 10 1809 or later (x64 or ARM64). Version 0.1.3 is a pre-release: it has been tested on Windows 11 x64 only.
 
 ## First-time setup (about 2 minutes, all steps optional)
 
@@ -95,11 +95,28 @@ StatusDock never infers more than the evidence supports:
 
 Projects are never marked complete. They show counts of their sessions' states.
 
-### Claude usage and the Cursor / VS Code panel
+### How Claude usage stays up to date
 
-Claude Code publishes the 5-hour and weekly percentages and reset times only to its **status line**. The Claude Code chat panel in Cursor and VS Code doesn't run custom status lines; this was checked on a real setup, where hooks arrived but the status line never ran. With the panel alone, usage therefore shows as *Unavailable*. StatusDock never reads your Claude login or estimates numbers.
+StatusDock reads your account-wide 5-hour and weekly usage from two documented Claude Code outputs, and shows whichever is newest:
 
-To get usage, use Claude Code in a terminal now and then, for example `claude` in Cursor's integrated terminal. As soon as it has answered once, the values appear. They're account-wide, so they apply to your panel sessions too, and StatusDock keeps them until they reset.
+- **Claude Code's usage report.** StatusDock runs `claude -p /usage` in the background. This is the local `/usage` command: it sends no prompt to Claude, uses no tokens, and doesn't touch your sessions or settings. StatusDock reads only the structured percentages and reset times from it. It runs:
+  - about every 10 minutes while you're using Claude, and every 25 minutes otherwise
+  - when you open the popup or dashboard and the values are older than 2 minutes
+  - shortly after a response finishes
+  - when a usage window resets
+
+  It never runs more often than every 2 minutes, and each run costs a few seconds of CPU at low priority. Turn it off in *Settings › Claude usage*.
+- **Claude Code's status line,** whenever Claude Code runs in a terminal. The Cursor / VS Code chat panel doesn't run status lines.
+
+Values always show when they were last updated. Older values are labelled *Last known values*, and that never makes attendance or sessions look stale. StatusDock never reads your Claude login, calls private endpoints, or estimates numbers.
+
+### How sessions stay up to date
+
+- **Hooks:** hook events update a session the moment they arrive.
+- **Status changes:** Claude Code rewrites a small status file whenever a session's status changes. StatusDock watches only for the change itself, never reading the file, and then re-reads the official `claude agents --json` list within about 1–2 seconds. This catches missed events, such as an answered permission prompt or an interrupt.
+- **Safety-net poll:** every 1–5 minutes, depending on activity.
+- **Times:** ongoing states show how long they've been going (*working 2m 05s*, *waiting 40s*), and finished ones show *last active … ago*. These update every second while the popup or dashboard is open.
+- **Background work** is counted as tasks, subagents and background agents, never as running sessions. A session can have finished responding while a background task it started keeps running. Claude Code reports background tasks when a turn ends, so the popup says how long ago that was.
 
 ## Configuration
 
@@ -130,7 +147,7 @@ Command-line switches:
 |---|---|
 | The taskbar strip isn't visible | Open *Settings › Taskbar strip*: it says why (no free space, full-screen app, auto-hide or vertical taskbar). Closing a few pinned apps frees space; the strip also hides itself rather than cover anything. |
 | The tray icon is missing | Windows 11 hides new icons behind **^** on the taskbar. Drag StatusDock's icon onto the taskbar. |
-| Claude usage says *Unavailable* | Run Claude Code once in a terminal (see [the limitation](#claude-usage-and-the-cursor--vs-code-panel)). The Cursor / VS Code chat panel doesn't report usage. |
+| Claude usage says *Unavailable* | Check that *Settings › Claude usage › Keep usage up to date automatically* is on, and that Claude Code is signed in with a claude.ai subscription. Plan usage isn't reported for API-key billing. See [How Claude usage stays up to date](#how-claude-usage-stays-up-to-date). |
 | Sessions show **Busy** instead of Running or Waiting | The Claude Code integration isn't enabled, or the session started before it was. Enable it in *Connections* and start a new Claude Code session. |
 | HRM says *Unauthorized* or *Forbidden* | The key was revoked or lacks `attendance.read`. Create a new key in HRM and paste it in *Connections*. |
 | HRM shows *Offline* | StatusDock retries automatically and refreshes as soon as the network returns; the last values stay visible. |

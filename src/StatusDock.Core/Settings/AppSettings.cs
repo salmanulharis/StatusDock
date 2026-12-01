@@ -103,6 +103,8 @@ public sealed class AppSettings
 
     // Claude usage
     public bool ClaudeUsageEnabled { get; set; } = true;
+    /// <summary>Refresh account usage with Claude Code's local /usage report (no model turn, no tokens).</summary>
+    public bool ClaudeUsageAutoRefresh { get; set; } = true;
     public List<int> UsageThresholds { get; set; } = [75, 90];
     public bool NotifyUsageThresholds { get; set; } = true;
     public bool NotifyUsageReset { get; set; }

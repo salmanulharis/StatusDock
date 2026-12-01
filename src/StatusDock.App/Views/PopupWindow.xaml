@@ -117,7 +117,7 @@
                     <Border CornerRadius="8" Padding="7,1" Margin="0,6,0,0" Background="{x:Static vm:Palette.BackgroundSoft}" HorizontalAlignment="Left"
                             ToolTip="{Binding BackgroundTooltip}"
                             Visibility="{Binding Background, Converter={StaticResource ZeroToVis}, ConverterParameter=invert}">
-                        <TextBlock FontSize="11" Foreground="{x:Static vm:Palette.BackgroundText}"><Run Text="{Binding Background, Mode=OneWay}"/><Run Text=" running in the background"/></TextBlock>
+                        <TextBlock FontSize="11" Foreground="{x:Static vm:Palette.BackgroundText}"><Run Text="{Binding BackgroundText, Mode=OneWay}"/></TextBlock>
                     </Border>
                     <ItemsControl ItemsSource="{Binding Attention}" Margin="0,6,0,0" Focusable="False">
                         <ItemsControl.ItemTemplate>
@@ -132,7 +132,7 @@
                                     <TextBlock Grid.Column="1" Style="{StaticResource SD.Caption}" Foreground="{DynamicResource SD.Text}">
                                         <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" — "/><Run Text="{Binding StateText, Mode=OneWay}"/><Run Text="{Binding BasisText, Mode=OneWay}"/>
                                     </TextBlock>
-                                    <TextBlock Grid.Column="2" Text="{Binding LastActivity}" Style="{StaticResource SD.Muted}" Margin="8,0,0,0"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding LastActivity}" ToolTip="{Binding LastActivityTooltip}" Style="{StaticResource SD.Muted}" Margin="8,0,0,0"/>
                                 </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>

@@ -96,7 +96,8 @@ public sealed partial class MainViewModel : ObservableObject
         var statusLineInstalled = _integration?.StatusLine is StatusLineMode.Ours or StatusLineMode.OursChained;
         var hooksWithoutStatusLine = statusLineInstalled && _host.LastHookAt is { } lh && now - lh < TimeSpan.FromHours(12)
                                      && _host.LastStatusLineAt is null;
-        Usage.Update(_host.Usage, _host.Tracker.Sessions, installed || statusLineInstalled, now, hooksWithoutStatusLine);
+        Usage.Update(_host.Usage, _host.Tracker.Sessions, installed || statusLineInstalled, now, hooksWithoutStatusLine,
+            new UsageRefreshInfo(_host.UsageAutoRefreshAvailable, _host.UsageLastAttemptAt, _host.UsageProblem, _host.UsageRefreshRunning));
 
         var cli = _host.Cli;
         var projectsHealth = cli.Selected is null && cli.LastError is not null && _host.LastHookAt is null
@@ -136,10 +137,14 @@ public sealed partial class MainViewModel : ObservableObject
         };
         HrmViewModel.Sync(Connections, rows);
 
+        // Freshness is judged per integration: older Claude usage values are labelled on the usage widget itself and never
+        // make correctly synchronised attendance or session data look stale.
         var statuses = rows.Select(r => r.Brush).ToList();
+        var live = new[] { rows[0].Brush, rows[2].Brush };
+        var usageOk = rows[1].Brush == Palette.Ok || Usage.Health.Status == ProviderStatus.Stale;
         if (statuses.Contains(Palette.Bad)) { OverallText = "Needs attention"; OverallBrush = Palette.Bad; }
-        else if (statuses.Contains(Palette.Warn)) { OverallText = "Some data is stale"; OverallBrush = Palette.Warn; }
-        else if (statuses.All(b => b == Palette.Ok)) { OverallText = "All connected"; OverallBrush = Palette.Ok; }
+        else if (live.Contains(Palette.Warn)) { OverallText = "Some data is stale"; OverallBrush = Palette.Warn; }
+        else if (live.All(b => b == Palette.Ok) && usageOk) { OverallText = "All connected"; OverallBrush = Palette.Ok; }
         else { OverallText = "Partially connected"; OverallBrush = Palette.Accent; }
 
         ShowSetup = !installed || !HrmHasKey;

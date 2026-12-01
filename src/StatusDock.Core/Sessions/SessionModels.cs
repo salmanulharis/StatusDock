@@ -90,6 +90,9 @@ public sealed class SessionInfo
     /// <summary>Hook events received for this session (0 = only CLI data; interrupts are then never inferred).</summary>
     public int HookEvents { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
+    /// <summary>State before a StatusDock restart; if reconciliation confirms it, its original start time is kept.</summary>
+    public SessionState? RestoredFrom { get; set; }
+    public DateTimeOffset? RestoredSince { get; set; }
 
     public bool IsLive => State is not (SessionState.Ended or SessionState.Disconnected);
 }
@@ -200,5 +203,45 @@ public sealed record AgentEntry(
                 HookMessage.Str(o, "name"), HookMessage.Str(o, "status"), state, waitingFor));
         }
         return list;
+    }
+}
+
+/// <summary>
+/// The single source of every session count shown anywhere (summary chips, filters, project rows, popup, taskbar strip),
+/// so they can never contradict one another. Each live session is counted in exactly one primary state. Background work
+/// is counted separately as tasks/agents, not as sessions: a session can have finished its turn ("Responded") while a
+/// background task it started is still running.
+/// </summary>
+public sealed record SessionCounts(
+    int Live, int Running, int Waiting, int Responded, int Idle, int Interrupted, int Unknown,
+    int BackgroundTasks, int Subagents, int BackgroundAgents, int SessionsWithBackground, DateTimeOffset? BackgroundReportedAt)
+{
+    /// <summary>Background tasks (reported at turn end), live subagents, and sessions started as background agents.</summary>
+    public int Background => BackgroundTasks + Subagents + BackgroundAgents;
+
+    /// <summary>A response older than the configured threshold is shown (and counted) as idle.</summary>
+    public static bool ShownIdle(SessionInfo s, DateTimeOffset now, int respondedAsIdleMinutes) =>
+        s.State is SessionState.Responded or SessionState.Completed && now - s.StateSince > TimeSpan.FromMinutes(respondedAsIdleMinutes);
+
+    /// <summary>Background work attributed to a live session: tasks and subagents it reported, plus itself if it is a background agent.</summary>
+    public static int BackgroundOf(SessionInfo s) => !s.IsLive ? 0 : s.BackgroundWork + (s.IsBackgroundSession ? 1 : 0);
+
+    public static SessionCounts From(IEnumerable<SessionInfo> sessions, DateTimeOffset now, int respondedAsIdleMinutes)
+    {
+        var live = sessions.Where(s => s.IsLive).ToList();
+        var withBg = live.Where(s => s.BackgroundWork > 0).ToList();
+        return new SessionCounts(
+            live.Count,
+            live.Count(s => s.State == SessionState.Running),
+            live.Count(s => s.State == SessionState.Waiting),
+            live.Count(s => s.State is SessionState.Responded or SessionState.Completed && !ShownIdle(s, now, respondedAsIdleMinutes)),
+            live.Count(s => s.State == SessionState.Idle || ShownIdle(s, now, respondedAsIdleMinutes)),
+            live.Count(s => s.State == SessionState.Interrupted),
+            live.Count(s => s.State == SessionState.Unknown),
+            live.Sum(s => s.BackgroundRunning),
+            live.Sum(s => s.ActiveSubagents.Count),
+            live.Count(s => s.IsBackgroundSession),
+            withBg.Count,
+            live.Where(s => s.BackgroundRunning > 0).Select(s => s.BackgroundUpdatedAt).Where(t => t is not null).Min());
     }
 }

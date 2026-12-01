@@ -120,7 +120,7 @@
                                                                 <TextBlock Text="{Binding Directory}" Style="{StaticResource SD.Muted}" FontSize="10.5"/>
                                                             </StackPanel>
                                                             <StackPanel Grid.Column="2" HorizontalAlignment="Right">
-                                                                <TextBlock Text="{Binding LastActivity}" Style="{StaticResource SD.Muted}" HorizontalAlignment="Right"/>
+                                                                <TextBlock Text="{Binding LastActivity}" ToolTip="{Binding LastActivityTooltip}" Style="{StaticResource SD.Muted}" HorizontalAlignment="Right"/>
                                                                 <TextBlock Text="{Binding Duration, StringFormat='open {0}'}" Style="{StaticResource SD.Muted}" HorizontalAlignment="Right"
                                                                            Visibility="{Binding Duration, Converter={StaticResource NotEmptyToVis}}"/>
                                                             </StackPanel>

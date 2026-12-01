@@ -23,6 +23,8 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty] private string _detail = "";
     [ObservableProperty] private string _meta = "";
     [ObservableProperty] private string _lastActivity = "";
+    [ObservableProperty] private string _lastActivityTooltip = "";
+    [ObservableProperty] private bool _isOngoing;
     [ObservableProperty] private string _duration = "";
     [ObservableProperty] private string _background = "";
     [ObservableProperty] private int _backgroundCount;
@@ -87,8 +89,8 @@ public sealed partial class SessionViewModel : ObservableObject
         if (s.ActiveSubagents.Count > 0) badge.Add($"{s.ActiveSubagents.Count} subagent{(s.ActiveSubagents.Count == 1 ? "" : "s")}");
         BackgroundBadge = BackgroundCount > 0 ? string.Join(" · ", badge) : IsBackgroundSession ? "background session" : "";
         BackgroundTooltip = BackgroundCount > 0
-            ? $"Running in the background, as last reported by Claude Code{(s.BackgroundUpdatedAt is { } bu ? $" {TimeFormat.Ago(bu, now)}" : "")}. " +
-              "Updated by every hook event; cleared when the session ends."
+            ? $"Still running in the background when Claude last finished a turn here{(s.BackgroundUpdatedAt is { } bu ? $" ({TimeFormat.Ago(bu, now)})" : "")}. " +
+              "Claude Code reports background work when a turn ends; the count updates at the next turn end and clears when the session ends."
             : IsBackgroundSession ? "This session was started as a background agent." : "";
         var parts = new List<string>();
         if (s.Model is not null) parts.Add(s.Model);
@@ -96,7 +98,16 @@ public sealed partial class SessionViewModel : ObservableObject
         if (s.IsWorktree) parts.Add("worktree");
         if (s.Kind is not null && s.Kind != "interactive") parts.Add(s.Kind);
         Meta = string.Join(" · ", parts);
-        LastActivity = TimeFormat.Ago(s.LastActivityAt, now);
+        // Ongoing states show how long they've been going (ticks every second while visible); finished states show when
+        // the session was last active. Never a bare "5m ago" for a session that is working right now.
+        IsOngoing = s.IsLive && s.State is SessionState.Running or SessionState.Waiting;
+        var since = TimeFormat.Elapsed(now - s.StateSince);
+        LastActivity = !s.IsLive ? $"ended {TimeFormat.Ago(s.EndedAt ?? s.StateSince, now)}"
+                     : s.State == SessionState.Waiting ? $"waiting {since}"
+                     : s.State == SessionState.Running ? (busyOnly ? $"busy {since}" : $"working {since}")
+                     : $"last active {TimeFormat.Ago(s.LastActivityAt, now)}";
+        LastActivityTooltip = $"{StateText} since {s.StateSince.ToLocalTime():HH:mm:ss}. " +
+                              $"Last Claude activity {TimeFormat.Ago(s.LastActivityAt, now)} ({s.LastActivityAt.ToLocalTime():HH:mm:ss}).";
         Duration = s.StartedAt is { } st ? TimeFormat.Duration((s.EndedAt ?? now) - st) : "";
         Background = s.TasksCreated > 0 ? $"tasks {s.TasksCompleted}/{s.TasksCreated} done" : "";
         IsLive = s.IsLive;
@@ -148,7 +159,8 @@ public sealed partial class ProjectViewModel : ObservableObject
         Name = p.Name;
         Path = p.Path;
         LastActivityAt = p.LastActivityAt;
-        LastActivity = TimeFormat.Ago(p.LastActivityAt, now);
+        LastActivity = p.Sessions.Any(s => s.IsLive && s.State is SessionState.Running or SessionState.Waiting)
+            ? "active now" : $"last active {TimeFormat.Ago(p.LastActivityAt, now)}";
         IsWorktreeGroup = p.Sessions.Any(s => s.IsWorktree);
         HasLive = p.Sessions.Any(s => s.IsLive);
         States.Clear();
@@ -176,7 +188,8 @@ public sealed partial class ProjectViewModel : ObservableObject
         var top = Sessions.Where(v => v.IsLive).OrderByDescending(v => v.DisplayRank).FirstOrDefault();
         StateBrush = top?.StateBrush ?? Palette.Disconnected;
 
-        BackgroundCount = Sessions.Sum(v => v.BackgroundCount) + Sessions.Count(v => v.IsBackgroundSession);
+        // Same rule as the summary chip and the popup (SessionCounts), so the numbers always agree.
+        BackgroundCount = p.Sessions.Sum(SessionCounts.BackgroundOf);
         BackgroundBadge = BackgroundCount > 0 ? $"{BackgroundCount} background" : "";
     }
 }
@@ -216,7 +229,10 @@ public sealed partial class ProjectsViewModel : ObservableObject
     [ObservableProperty] private string _runningTooltip = "";
     [ObservableProperty] private string _backgroundLabel = "background";
     [ObservableProperty] private string _backgroundTooltip = "";
+    /// <summary>Popup line, e.g. "1 background task still running · reported 3m ago". Empty when there is none.</summary>
+    [ObservableProperty] private string _backgroundText = "";
     [ObservableProperty] private string _activityEmptyText = "";
+    public SessionCounts Counts { get; private set; } = SessionCounts.From([], DateTimeOffset.Now, 10);
     [ObservableProperty] private string _sourceText = "";
     [ObservableProperty] private bool _isEmpty = true;
     [ObservableProperty] private ProviderHealth _health = new(ProviderStatus.Connecting, "Starting");
@@ -243,22 +259,28 @@ public sealed partial class ProjectsViewModel : ObservableObject
         View.Refresh();
 
         var sessions = t.Sessions;
+        var c = Counts = SessionCounts.From(sessions, now, respondedAsIdle);
         ActiveProjects = projects.Count(p => p.LiveSessions > 0);
-        Running = sessions.Count(s => s.State == SessionState.Running);
-        Waiting = sessions.Count(s => s.State == SessionState.Waiting);
-        // Same rule as the session rows: a response older than the configured threshold is shown (and counted) as idle.
-        bool ShownIdle(SessionInfo s) => s.State is SessionState.Responded or SessionState.Completed
-                                         && now - s.StateSince > TimeSpan.FromMinutes(respondedAsIdle);
-        Responded = sessions.Count(s => s.IsLive && s.State is SessionState.Responded or SessionState.Completed && !ShownIdle(s));
-        Idle = sessions.Count(s => s.IsLive && (s.State == SessionState.Idle || ShownIdle(s)));
-        Unknown = sessions.Count(s => s.IsLive && s.State == SessionState.Unknown);
-        Background = sessions.Where(s => s.IsLive).Sum(s => s.BackgroundWork) + sessions.Count(s => s.IsLive && s.IsBackgroundSession);
-        var allRunningUnconfirmed = sessions.Where(s => s.State == SessionState.Running).All(s => s.HookEvents == 0 && s.Basis == StateBasis.Reconciled);
+        Running = c.Running;
+        Waiting = c.Waiting;
+        Responded = c.Responded;
+        Idle = c.Idle;
+        Unknown = c.Unknown;
+        Background = c.Background;
+        var bgParts = new List<string>();
+        if (c.BackgroundTasks > 0) bgParts.Add($"{c.BackgroundTasks} background task{(c.BackgroundTasks == 1 ? "" : "s")}");
+        if (c.Subagents > 0) bgParts.Add($"{c.Subagents} subagent{(c.Subagents == 1 ? "" : "s")}");
+        if (c.BackgroundAgents > 0) bgParts.Add($"{c.BackgroundAgents} background agent{(c.BackgroundAgents == 1 ? "" : "s")}");
+        BackgroundText = bgParts.Count == 0 ? ""
+            : string.Join(" · ", bgParts) + " still running" +
+              (c.BackgroundTasks > 0 && c.BackgroundReportedAt is { } br ? $" · tasks reported {TimeFormat.Ago(br, now)}" : "");
+        var allRunningUnconfirmed = sessions.Where(s => s.IsLive && s.State == SessionState.Running).All(s => s.HookEvents == 0 && s.Basis == StateBasis.Reconciled);
         RunningLabel = Running > 0 && allRunningUnconfirmed ? "busy" : "running";
         RunningTooltip = RunningLabel == "busy" ? SessionViewModel.BusyTooltip : "Claude is processing a prompt or running tools.";
         BackgroundLabel = hooksActive ? "background" : "background (needs hooks)";
         BackgroundTooltip = hooksActive
-            ? "Background tasks and subagents still running, as last reported by Claude Code hooks, plus background agent sessions."
+            ? "Background tasks and subagents (counted as tasks, not sessions) that Claude Code reported still running when a turn ended, " +
+              "plus sessions started as background agents. A session can have finished responding while its background task keeps running."
             : "Background tasks are reported only through Claude Code hooks. Enable the integration in Connections to see them; " +
               "until then only background agent sessions are counted.";
         ActivityEmptyText = hooksActive

@@ -6,8 +6,8 @@ Open the repository's **Releases** page and download the ZIP for your PC:
 
 | Your Windows | Download |
 |---|---|
-| Most PCs (Intel or AMD) | `StatusDock-v0.1.2-win-x64.zip` |
-| Windows on ARM (for example Snapdragon laptops) | `StatusDock-v0.1.2-win-arm64.zip` |
+| Most PCs (Intel or AMD) | `StatusDock-v0.1.3-win-x64.zip` |
+| Windows on ARM (for example Snapdragon laptops) | `StatusDock-v0.1.3-win-arm64.zip` |
 
 Not sure which one? Open *Settings › System › About* and look at **System type**: "x64-based processor" means x64, "ARM-based processor" means ARM64.
 
@@ -18,7 +18,7 @@ Requirements: Windows 11, or Windows 10 1809 or later. No .NET installation and 
 Download `SHA256SUMS.txt` from the same release, then run this in PowerShell in your Downloads folder:
 
 ```powershell
-Get-FileHash .\StatusDock-v0.1.2-win-x64.zip -Algorithm SHA256
+Get-FileHash .\StatusDock-v0.1.3-win-x64.zip -Algorithm SHA256
 ```
 
 The hash must match the line for that file in `SHA256SUMS.txt` (the comparison is not case-sensitive).

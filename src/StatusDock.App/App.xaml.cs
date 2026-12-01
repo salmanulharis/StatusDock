@@ -57,7 +57,7 @@ public partial class App : Application
             return dlg.ShowDialog() == true;
         };
         _popup = new PopupWindow { DataContext = _vm };
-        _popup.Opened += () => { _host.RequestCliRefresh(); RefreshNow(); };
+        _popup.Opened += () => { _host.UiVisible = true; RefreshNow(); }; // refreshes sessions and, if older than 2 min, usage
 
         _tray = new TrayIcon();
         _renderer = new TrayIconRenderer();
@@ -263,7 +263,7 @@ public partial class App : Application
         {
             _dashboard = new DashboardWindow(_vm, CreatePage);
             if (_host.IsDemo) _dashboard.Title = "StatusDock (demo data)";
-            _dashboard.IsVisibleChanged += (_, _) => { if (_dashboard.IsVisible) _host.RequestCliRefresh(); };
+            _dashboard.IsVisibleChanged += (_, _) => { if (_dashboard.IsVisible) _host.UiVisible = true; };
         }
         _dashboard.Navigate(page);
         if (!_dashboard.IsVisible) _dashboard.Show();

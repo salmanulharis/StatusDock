@@ -25,6 +25,9 @@ public sealed class AppHost : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _cliWake = new(0, 1);
     private readonly SemaphoreSlim _hrmWake = new(0, 1);
+    private readonly SemaphoreSlim _usageWake = new(0, 1);
+    private readonly UsageRefreshPolicy _usagePolicy = new();
+    private ClaudeSessionWatcher? _sessionWatcher;
     private readonly HttpClient _http;
     private Timer? _livenessTimer;
     private Timer? _saveTimer;
@@ -58,6 +61,7 @@ public sealed class AppHost : IAsyncDisposable
         Hrm = new HrmMonitor(CreateHrmClient);
         Cli = new ClaudeCli(log) { Override = Settings.ClaudeExecutableOverride, DemoSource = profile.SessionSource };
         Bridge = new BridgeServer(log);
+        ProbeDir = Path.Combine(Paths.Root, "claude-probe");
         Integration = new ClaudeSettingsIntegration(profile.ClaudeSettingsPath, Paths);
         ApplySettingsToMonitors();
     }
@@ -96,7 +100,29 @@ public sealed class AppHost : IAsyncDisposable
     public bool BridgeAvailable { get; private set; }
     public DateTimeOffset? LastHookAt => Tracker.LastHookAt;
     public DateTimeOffset? LastStatusLineAt => Usage.LastStatusLineAt;
-    public bool UiVisible { get; set; }
+    private bool _uiVisible;
+    /// <summary>The popup or dashboard is open. Becoming visible refreshes data that's older than a couple of minutes.</summary>
+    public bool UiVisible
+    {
+        get => _uiVisible;
+        set
+        {
+            if (value && !_uiVisible) { RequestCliRefresh(); WakeUsage(); }
+            _uiVisible = value;
+        }
+    }
+
+    /// <summary>StatusDock's own working folder for the usage report; sessions there are never tracked.</summary>
+    public string ProbeDir { get; }
+    public bool SessionWatcherActive => _sessionWatcher?.IsActive == true;
+
+    // Usage report state (shown in the UI; never contains Claude output).
+    public DateTimeOffset? UsageLastAttemptAt { get; private set; }
+    public string? UsageProblem { get; private set; }
+    public bool UsageRefreshRunning { get; private set; }
+    public bool UsageAutoRefreshAvailable => !IsDemo && Settings.ClaudeUsageEnabled && Settings.ClaudeUsageAutoRefresh;
+    private int _usageFailures;
+    private DateTimeOffset _usageUnsupportedUntil = DateTimeOffset.MinValue;
 
     /// <summary>Raised (on any thread) when monitored state changes.</summary>
     public event Action? StateChanged;
@@ -126,12 +152,20 @@ public sealed class AppHost : IAsyncDisposable
         _livenessTimer = new Timer(_ => SafeRun(() =>
         {
             Tracker.CheckLiveness(s => ProcessLiveness.IsAlive(s.Pid, s.PidStartFileTime, s.StartedAt));
+            _sessionWatcher?.EnsureStarted();
             Hrm.Tick();
             EvaluateUsageAlerts();
         }), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
         _saveTimer = new Timer(_ => { if (_dirty) SafeRun(SaveState); }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
 
+        if (!IsDemo)
+        {
+            // Event-driven reconciliation: a session status change triggers the official 'claude agents' list.
+            _sessionWatcher = new ClaudeSessionWatcher(Log, OnClaudeSessionFileChanged);
+            _sessionWatcher.EnsureStarted();
+        }
         _ = Task.Run(() => CliLoop(_cts.Token));
+        _ = Task.Run(() => UsageLoop(_cts.Token));
         _ = Task.Run(() => HrmLoop(_cts.Token));
         Log.Info(IsDemo ? $"StatusDock {AppVersion} started in DEMO mode (isolated: demo data only, no credentials, network, hooks or settings of the real app)" : $"StatusDock {AppVersion} started");
     }
@@ -143,6 +177,7 @@ public sealed class AppHost : IAsyncDisposable
         _cts.Cancel();
         _livenessTimer?.Dispose();
         _saveTimer?.Dispose();
+        _sessionWatcher?.Dispose();
         SaveState();
         Bridge.Dispose();
         _http.Dispose();
@@ -269,10 +304,12 @@ public sealed class AppHost : IAsyncDisposable
         var live = sessions.Any(s => s.IsLive);
         TimeSpan d;
         if (sessions.Any(s => s.PendingIdleSince is not null)) d = TimeSpan.FromSeconds(5);   // confirming a possible interrupt
-        else if (hooksActive) d = TimeSpan.FromSeconds(busy ? 60 : live ? 180 : 300);
+        // Status changes trigger an immediate reconcile through the session watcher (or hooks), so polling is only a
+        // safety net for missed events.
+        else if (hooksActive || SessionWatcherActive) d = TimeSpan.FromSeconds(busy ? 60 : live ? 180 : 300);
         else d = TimeSpan.FromSeconds(busy ? 30 : live ? 60 : 120);
         // Without hooks the CLI is the only signal: refresh faster while the user is actually looking.
-        if (!hooksActive && UiVisible) d = TimeSpan.FromSeconds(Math.Min(d.TotalSeconds, 10));
+        if (!hooksActive && !SessionWatcherActive && UiVisible) d = TimeSpan.FromSeconds(Math.Min(d.TotalSeconds, 10));
         return d;
     }
 
@@ -289,7 +326,7 @@ public sealed class AppHost : IAsyncDisposable
                     var list = await Cli.ListSessionsAsync(ct);
                     if (list is not null)
                     {
-                        var filtered = list.Where(e => !Settings.IsExcluded(e.Cwd)).ToList();
+                        var filtered = list.Where(e => !Settings.IsExcluded(e.Cwd) && !IsProbeDir(e.Cwd)).ToList();
                         Tracker.ApplyAgentsSnapshot(filtered, s => ProcessLiveness.IsAlive(s.Pid, s.PidStartFileTime, s.StartedAt));
                     }
                     else StateChanged?.Invoke();
@@ -297,8 +334,98 @@ public sealed class AppHost : IAsyncDisposable
                 catch (OperationCanceledException) { return; }
                 catch (Exception ex) { Log.Warn("Session reconcile failed", ex); }
             }
-            try { await _cliWake.WaitAsync(CliDelay(), ct); }
+            try
+            {
+                if (await _cliWake.WaitAsync(CliDelay(), ct))
+                {
+                    // Woken by a change: let a burst of writes settle, and never run more often than every 1.5 s.
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
+                    var since = DateTimeOffset.Now - _lastCliRun;
+                    if (since < CliMinGap) await Task.Delay(CliMinGap - since, ct);
+                }
+            }
             catch (OperationCanceledException) { return; }
+        }
+    }
+
+    private static readonly TimeSpan CliMinGap = TimeSpan.FromSeconds(1.5);
+
+    private bool IsProbeDir(string? dir) =>
+        dir is not null && dir.TrimEnd('\\', '/').Equals(ProbeDir, StringComparison.OrdinalIgnoreCase);
+
+    private void OnClaudeSessionFileChanged(string name)
+    {
+        // The usage report's own short-lived session file is not a user session.
+        if (Cli.UsageProbePid is { } pid && name.StartsWith(pid + ".", StringComparison.Ordinal)) return;
+        try { _cliWake.Release(); } catch (SemaphoreFullException) { }
+    }
+
+    // ================================================================ Claude usage (local /usage report)
+
+    public void WakeUsage() { try { _usageWake.Release(); } catch (SemaphoreFullException) { } }
+
+    private async Task UsageLoop(CancellationToken ct)
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(20), ct); } catch (OperationCanceledException) { return; }
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var now = DateTimeOffset.Now;
+                if (UsageAutoRefreshAvailable && now >= _usageUnsupportedUntil
+                    && _usagePolicy.ShouldRefresh(new UsageRefreshPolicy.Inputs(now, UsageLastAttemptAt, _usageFailures,
+                        Usage.LastRateLimitsAt, Tracker.LastClaudeActivityAt, Tracker.LastTurnEndedAt, UiVisible, Usage.EarliestResetAt), out var reason))
+                    await RefreshUsageAsync(reason, ct);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { Log.Warn("Usage refresh crashed", ex); }
+            try { await _usageWake.WaitAsync(TimeSpan.FromSeconds(30), ct); }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
+    private async Task RefreshUsageAsync(string reason, CancellationToken ct)
+    {
+        UsageRefreshRunning = true;
+        UsageLastAttemptAt = DateTimeOffset.Now;
+        StateChanged?.Invoke();
+        try
+        {
+            var (result, error, took) = await Cli.RunUsageReportAsync(ProbeDir, ct);
+            if (result is { HasValues: true })
+            {
+                UsageProblem = null;
+                if (Usage.ApplyWindows(result.Windows, result.Windows[0].ObservedAt, UsageSource.UsageReport))
+                {
+                    _usageFailures = 0;
+                    EvaluateUsageAlerts();
+                    Log.Info($"Claude usage refreshed from the /usage report ({reason}; {took.TotalSeconds:0.0} s)");
+                }
+                else
+                {
+                    // Claude Code answered from its cache (e.g. offline): keep the original update time, retry later.
+                    _usageFailures = Math.Min(_usageFailures + 1, 3);
+                    Log.Info($"Claude usage report unchanged: Claude Code served its cached copy ({reason}; {took.TotalSeconds:0.0} s)");
+                }
+            }
+            else if (result is { Found: false } && error is null)
+            {
+                // This Claude Code version doesn't offer the report: stop trying for a day (or until an update).
+                _usageUnsupportedUntil = DateTimeOffset.Now.AddHours(24);
+                UsageProblem = result.Problem;
+                Log.Info("Claude usage report not available from this Claude Code version");
+            }
+            else
+            {
+                _usageFailures++;
+                UsageProblem = result?.Problem ?? $"Couldn't run Claude Code's usage report ({error})";
+                Log.Warn($"Claude usage refresh failed ({reason}): {result?.Problem ?? error}");
+            }
+        }
+        finally
+        {
+            UsageRefreshRunning = false;
+            StateChanged?.Invoke();
         }
     }
 
@@ -310,8 +437,9 @@ public sealed class AppHost : IAsyncDisposable
             {
                 if (!Settings.ProjectsEnabled) return;
                 var m = HookMessage.FromJson(e.Data, e.At, e.Pid, e.PidStart);
-                if (m is null || Settings.IsExcluded(m.Cwd)) return;
+                if (m is null || Settings.IsExcluded(m.Cwd) || IsProbeDir(m.Cwd)) return;
                 Tracker.ApplyHook(m);
+                if (m.EventName is "Stop" or "StopFailure") WakeUsage(); // usage may have changed (the policy decides)
                 // SessionEnd/Stop can race with the CLI; a quick reconcile settles the state.
                 if (m.EventName is "SessionStart" or "SessionEnd") RequestCliRefresh();
             }
@@ -332,6 +460,9 @@ public sealed class AppHost : IAsyncDisposable
     {
         var s = Settings;
         var project = t.Session.ProjectName;
+        // Diagnostics only: ids and states, never prompts or content.
+        if (t.From != t.To)
+            Log.Info($"Session {t.Session.SessionId[..Math.Min(8, t.Session.SessionId.Length)]} {t.From} -> {t.To} ({t.Session.Basis})");
         if (s.QuietWhenEditorFocused && EditorLauncher.EditorFocusedOn(project)) return;
         var restored = t.From == SessionState.Unknown && t.Session.Basis != StateBasis.Event;
         var key = $"{t.Session.SessionId}-{t.Kind}-{t.Session.StateSince.ToUnixTimeSeconds()}";

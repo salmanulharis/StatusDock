@@ -2,6 +2,16 @@
 
 All notable changes to StatusDock are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3] - 2026-12-01
+
+### Fixed
+- **Stale Claude usage:** usage now refreshes automatically from Claude Code's local `/usage` report. It sends no prompt and uses no tokens, so a terminal session is no longer needed. Refreshes happen while Claude is in use, when you open StatusDock, after a response, and when a window resets, but never more than once every 2 minutes.
+- **Slow or missed session updates:** a session status change now triggers the official `claude agents` list within about 1–2 seconds. This catches answered permission prompts and other missed hook events.
+- **Contradictory counts:** "0 Running" next to "1 running in the background" no longer appears. Background work is counted as tasks, subagents and background agents, separately from session states, and one shared calculation feeds the summary, filters, project rows, popup and taskbar strip.
+- **Unclear times:** ongoing sessions show how long they've been working or waiting, and finished ones show when they were last active. A restart no longer resets these times.
+- **Cached usage shown as fresh:** Claude Code can answer the usage report from its own cache, also when offline. A repeated cached copy keeps its original update time, so it is never shown as just updated.
+- **Overall status:** older Claude usage values no longer turn the overall status to "Some data is stale". Each integration's freshness is shown on its own.
+
 ## [0.1.2] - 2026-12-01
 
 First public build (pre-release).

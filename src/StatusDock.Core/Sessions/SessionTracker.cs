@@ -38,6 +38,13 @@ public sealed class SessionTracker
     public TimeSpan HistoryRetention { get; set; } = TimeSpan.FromHours(12);
     public DateTimeOffset? LastHookAt { get; private set; }
     public DateTimeOffset? LastReconcileAt { get; private set; }
+    /// <summary>Last evidence of Claude working anywhere (any hook, or a busy/waiting session in the official list).</summary>
+    public DateTimeOffset? LastClaudeActivityAt { get; private set; }
+    /// <summary>Last time any turn finished (Stop / StopFailure): account usage may have changed since.</summary>
+    public DateTimeOffset? LastTurnEndedAt { get; private set; }
+
+    /// <summary>A CLI status this much newer than a hook-based state overrides it (hooks are delivered asynchronously).</summary>
+    public static readonly TimeSpan HookGrace = TimeSpan.FromSeconds(3);
 
     // ---------------------------------------------------------------- queries
 
@@ -77,6 +84,8 @@ public sealed class SessionTracker
         lock (_gate)
         {
             LastHookAt = m.At;
+            LastClaudeActivityAt = MaxN(LastClaudeActivityAt, m.At);
+            if (m.EventName is "Stop" or "StopFailure") LastTurnEndedAt = MaxN(LastTurnEndedAt, m.At);
             var s = GetOrCreate(m.SessionId, m.Cwd, m.At, StateBasis.Event);
             if (m.Pid is not null) { s.Pid = m.Pid; s.PidStartFileTime = m.PidStart ?? s.PidStartFileTime; }
             if (!string.IsNullOrEmpty(m.Model)) s.Model = m.Model;
@@ -271,14 +280,18 @@ public sealed class SessionTracker
             case "busy" or "running" or "working" or "shell":
                 s.PendingIdleSince = null;
                 s.LastActivityAt = Max(s.LastActivityAt, now); // a turn is in progress right now
+                LastClaudeActivityAt = MaxN(LastClaudeActivityAt, now);
                 if (s.State is not (SessionState.Running or SessionState.Waiting))
                     Set(s, SessionState.Running, StateBasis.Reconciled, now, null, ActivityKind.Running, "Working", t);
-                else if (s.State == SessionState.Waiting && s.Basis != StateBasis.Event)
+                else if (s.State == SessionState.Waiting && (s.Basis != StateBasis.Event || now - s.StateSince > HookGrace))
+                    // The prompt was answered: Claude Code's own list now says busy, and it's newer than the waiting event
+                    // (e.g. a permission granted without a tool event yet, or a missed hook).
                     Set(s, SessionState.Running, StateBasis.Reconciled, now, null, ActivityKind.Running, "Working", t);
                 break;
 
             case "waiting" or "blocked" or "needs_input" or "awaiting_input":
                 s.PendingIdleSince = null;
+                LastClaudeActivityAt = MaxN(LastClaudeActivityAt, now);
                 if (s.State != SessionState.Waiting) s.LastActivityAt = Max(s.LastActivityAt, now);
                 var detail = string.IsNullOrWhiteSpace(e.WaitingFor) ? "Needs your input" : $"Waiting for {Clip(e.WaitingFor, 40)}";
                 if (s.State != SessionState.Waiting)
@@ -383,6 +396,8 @@ public sealed class SessionTracker
             {
                 if (s.IsLive)
                 {
+                    s.RestoredFrom = s.State;
+                    s.RestoredSince = s.StateSince;
                     s.State = SessionState.Unknown;
                     s.Basis = StateBasis.Restored;
                     s.Detail = "Awaiting confirmation after restart";
@@ -439,7 +454,14 @@ public sealed class SessionTracker
         s.Basis = basis;
         s.Detail = detail;
         if (from == to && !changed) return;
-        if (from != to) s.StateSince = at;
+        if (from != to)
+        {
+            // Confirming the state a session had before StatusDock restarted keeps its real start time
+            // (e.g. "working 12m", not "working since StatusDock started").
+            s.StateSince = from == SessionState.Unknown && s.RestoredFrom == to && s.RestoredSince is { } rs ? rs : at;
+            s.RestoredFrom = null;
+            s.RestoredSince = null;
+        }
         s.State = to;
         if (from != to && log) Log(s, at, kind, text, t, from);
     }
@@ -475,4 +497,5 @@ public sealed class SessionTracker
     private static string Detail(string prefix, string? tool) => tool is null ? prefix : $"{prefix}: {tool}";
     private static string Clip(string s, int n) => s.Length <= n ? s : s[..n] + "…";
     private static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
+    private static DateTimeOffset? MaxN(DateTimeOffset? a, DateTimeOffset b) => a is { } x && x > b ? x : b;
 }
