@@ -152,7 +152,7 @@
                     <CheckBox Content="Monitor subscription usage" IsChecked="{Binding ClaudeUsageEnabled}"/>
                     <CheckBox Content="Keep usage up to date automatically (runs Claude Code's /usage report locally; no prompt, no tokens)"
                               IsChecked="{Binding ClaudeUsageAutoRefresh}"
-                              ToolTip="Runs 'claude -p /usage' in the background while you use Claude (about every 10 minutes), when you open StatusDock, after a response finishes, and when a window resets. It never sends a prompt to Claude and never reads your Claude login."/>
+                              ToolTip="Runs 'claude -p /usage' in the background every 3 minutes (every 15 while Windows is locked), when you open StatusDock or press Refresh, and when a window resets. Plan usage is account-wide, so this covers Claude in Cursor, a terminal and the browser. It never sends a prompt to Claude and never reads your Claude login."/>
                     <CheckBox Content="Notify when a usage window crosses a threshold" IsChecked="{Binding NotifyUsageThresholds}"/>
                     <Grid Style="{StaticResource Row}">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>

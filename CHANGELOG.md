@@ -2,6 +2,24 @@
 
 All notable changes to StatusDock are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.4] - 2026-12-02
+
+### Fixed
+- **Claude usage stopped updating for a day.** If one usage check returned no report, StatusDock decided that Claude Code didn't support the report and paused checks for 24 hours. A single miss is usually temporary: on 2 Dec it happened while Claude Code was renewing its sign-in. Checks are never paused now. A failed check is retried after 1, 2, 4, 8 and then every 15 minutes until it works.
+- **Refresh didn't refresh usage.** The Refresh button in the popup and the tray menu now runs a real usage check. It runs immediately unless a check finished within the last minute; in that case it runs as soon as that minute is over, because Claude Code reuses its last answer for about a minute. It doesn't wait out a failure backoff.
+- **An older usage response could replace newer values.** Each usage response is identified by its exact percentages and reset timestamps, which carry a sub-second offset unique to each fetch. A response StatusDock has already seen, including after a restart, never replaces values or makes them look newer. A changed percentage is always taken as new. A new response replaces all usage-report windows, so limits that no longer apply (for example after switching accounts) disappear. Newer values from a terminal status line are kept.
+
+### Changed
+- **Usage is checked every 3 minutes, account-wide.** Usage from Cursor, a terminal, the desktop app or the browser all counts. Every 15 minutes while Windows is locked, with an immediate check on unlock and after resume.
+- **Recovery after a failure:** when Claude Code renews its sign-in, a Claude Code session starts, or the network comes back, a failing check is retried at once. StatusDock notices the sign-in renewal only from the sign-in file's change notification; it never opens or reads the file.
+- **No paid requests, ever:**
+  - The usage check names a model that doesn't exist (`--model statusdock-local-command-only`). `/usage` is local and ignores it, but anything accidentally sent as a prompt is refused by the API before any tokens are processed.
+  - The output is checked line by line, and the process is stopped at the first sign of anything other than the local command.
+  - The arguments are constants, passed without a shell.
+- **Lighter checks:** no MCP servers are connected and no tools are loaded during the check (`--strict-mcp-config --tools ""`), and it runs at Idle priority. On the development PC that is 2.8 s wall time and 2.7 s CPU instead of 5.5 s and 4.3 s.
+- Values not renewed for 12 minutes (previously 30) are dimmed as stale. When the last check failed, the dashboard says *Showing last fetched values* and when the next try is.
+- Sign-in problems ("not logged in", expired sign-in) are recognised and reported. StatusDock still never reads Claude credentials.
+
 ## [0.1.3] - 2026-12-01
 
 ### Fixed

@@ -97,7 +97,8 @@ public sealed partial class MainViewModel : ObservableObject
         var hooksWithoutStatusLine = statusLineInstalled && _host.LastHookAt is { } lh && now - lh < TimeSpan.FromHours(12)
                                      && _host.LastStatusLineAt is null;
         Usage.Update(_host.Usage, _host.Tracker.Sessions, installed || statusLineInstalled, now, hooksWithoutStatusLine,
-            new UsageRefreshInfo(_host.UsageAutoRefreshAvailable, _host.UsageLastAttemptAt, _host.UsageProblem, _host.UsageRefreshRunning));
+            new UsageRefreshInfo(_host.UsageAutoRefreshAvailable, _host.UsageLastAttemptAt, _host.UsageProblem, _host.UsageRefreshRunning,
+                _host.UsageNextAt, _host.UsageConsecutiveFailures));
 
         var cli = _host.Cli;
         var projectsHealth = cli.Selected is null && cli.LastError is not null && _host.LastHookAt is null
@@ -229,6 +230,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _host.RequestHrmRefresh();
         _host.RequestCliRefresh(force: true);
+        _host.RequestUsageRefresh(); // a genuine usage check (within Claude Code's ~1-minute reuse window it runs right after)
         InvalidateIntegration();
         Refresh();
     }

@@ -51,11 +51,34 @@ public class LiveMonitoringTests
     }
 
     [Fact]
-    public void Missing_usage_report_means_unsupported_version()
+    public void Missing_usage_report_is_classified_not_treated_as_permanent()
     {
         var r = UsageReport.Parse(Stream("""{"type":"assistant","message":{"content":[{"type":"text","text":"usage_report"}]}}"""), T0);
         Assert.False(r.Found);
         Assert.Empty(r.Windows);
+        Assert.Equal(UsageReportOutcome.NoReport, r.Outcome);
+    }
+
+    [Fact]
+    public void Sign_in_problem_is_recognised_without_keeping_the_text()
+    {
+        var r = UsageReport.Parse("""
+            {"type":"system","subtype":"init"}
+            {"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","credential_expires_at":"2026-12-01T10:00:00Z"}
+            """, T0);
+        Assert.Equal(UsageReportOutcome.SignInRequired, r.Outcome);
+        Assert.DoesNotContain("Please run", r.Problem);
+        Assert.Equal(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero), r.CredentialExpiresAt);
+    }
+
+    [Fact]
+    public void Report_values_carry_a_fetch_fingerprint_and_credential_expiry()
+    {
+        var withExpiry = Stream(ReportLine).Replace("\"total_cost_usd\":0}", "\"total_cost_usd\":0,\"credential_expires_at\":\"2026-12-31T03:31:47.730Z\"}");
+        var r = UsageReport.Parse(withExpiry, T0);
+        Assert.Equal(UsageReportOutcome.Values, r.Outcome);
+        Assert.Contains("17:30:00.444672", r.Fingerprint);
+        Assert.NotNull(r.CredentialExpiresAt);
     }
 
     [Fact]
@@ -97,56 +120,126 @@ public class LiveMonitoringTests
         Assert.Equal(later, u.LastRateLimitsAt);
     }
 
+    private static UsageReportResult Report(string line, DateTimeOffset at) => UsageReport.Parse(Stream(line), at);
+
+    [Fact]
+    public void An_older_saved_copy_never_replaces_newer_values()
+    {
+        var u = new UsageTracker(new FakeClock(T0));
+        var a = Report(ReportLine, T0);                                                               // fetch A: 40 %
+        var bLine = ReportLine.Replace("17:30:00.444672", "17:30:00.111111").Replace("\"percent\":40", "\"percent\":45");
+        var b = Report(bLine, T0.AddMinutes(3));                                                      // fetch B: 45 %
+        Assert.True(u.ApplyReport(a.Windows, a.Fingerprint, T0));
+        Assert.True(u.ApplyReport(b.Windows, b.Fingerprint, T0.AddMinutes(3)));
+        // Later, Claude Code (offline) hands back the older copy A: ignored, values and time stay from B.
+        var aAgain = Report(ReportLine, T0.AddMinutes(6));
+        Assert.False(u.ApplyReport(aAgain.Windows, aAgain.Fingerprint, T0.AddMinutes(6)));
+        Assert.Equal(45, u.View("five_hour").UsedPercentage);
+        Assert.Equal(T0.AddMinutes(3), u.View("five_hour").ObservedAt);
+    }
+
+    [Fact]
+    public void Saved_copy_is_still_recognised_after_a_restart()
+    {
+        var u = new UsageTracker(new FakeClock(T0));
+        var a = Report(ReportLine, T0);
+        u.ApplyReport(a.Windows, a.Fingerprint, T0);
+        var restarted = new UsageTracker(new FakeClock(T0.AddMinutes(20)));
+        restarted.Restore(u.Serialize());
+        var again = Report(ReportLine, T0.AddMinutes(20));
+        Assert.False(restarted.ApplyReport(again.Windows, again.Fingerprint, T0.AddMinutes(20)));
+        Assert.Equal(T0, restarted.LastRateLimitsAt);
+        Assert.Equal(T0, restarted.LastFreshReportAt);
+    }
+
+    [Fact]
+    public void A_new_fetch_replaces_report_windows_it_no_longer_lists_but_keeps_a_newer_status_line()
+    {
+        var u = new UsageTracker(new FakeClock(T0));
+        var a = Report(ReportLine, T0);
+        u.ApplyReport(a.Windows, a.Fingerprint, T0);
+        Assert.Equal(4, u.View("seven_day_fable").UsedPercentage);
+        // A terminal session's status line reports the 5-hour window after the next fetch was requested but before it was applied.
+        u.ApplyStatusLine(System.Text.Json.Nodes.JsonNode.Parse("""{"five_hour":{"used_percentage":55,"resets_at":1796146200}}""")!.AsObject(), T0.AddMinutes(4));
+        // Account switched: the new fetch has no model-specific weekly limit.
+        var other = """{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":2,"resets_at":"2026-12-01T18:00:00.123456+00:00"},{"kind":"weekly_all","percent":10,"resets_at":"2026-12-05T08:00:00.123456+00:00"}]}}}""";
+        var b = Report(other, T0.AddMinutes(3));
+        Assert.True(u.ApplyReport(b.Windows, b.Fingerprint, T0.AddMinutes(3)));
+        Assert.Equal(UsageAvailability.NotProvided, u.View("seven_day_fable").Availability);
+        Assert.Equal(10, u.View("seven_day").UsedPercentage);
+        Assert.Equal(55, u.View("five_hour").UsedPercentage); // the newer status line value is kept
+    }
+
     // ------------------------------------------------------------------ refresh policy
 
     private static readonly UsageRefreshPolicy P = new();
 
     private static UsageRefreshPolicy.Inputs In(TimeSpan? dataAge = null, TimeSpan? sinceAttempt = null, int failures = 0,
-        TimeSpan? sinceActivity = null, TimeSpan? sinceTurnEnd = null, bool ui = false, TimeSpan? resetIn = null) =>
-        new(T0, sinceAttempt is { } a ? T0 - a : null, failures, dataAge is { } d ? T0 - d : null,
-            sinceActivity is { } s ? T0 - s : null, sinceTurnEnd is { } t ? T0 - t : null, ui, resetIn is { } r ? T0 + r : null);
+        bool ui = false, TimeSpan? resetIn = null, bool locked = false, TimeSpan? manualAgo = null) =>
+        new(T0, sinceAttempt is { } a ? T0 - a : null, failures, dataAge is { } d ? T0 - d : null, ui,
+            resetIn is { } r ? T0 + r : null, locked, manualAgo is { } m ? T0 - m : null);
 
     [Fact]
     public void Policy_refreshes_when_there_is_no_data() => Assert.True(P.ShouldRefresh(In(), out _));
 
     [Fact]
-    public void Policy_never_runs_more_often_than_the_minimum_gap()
+    public void Policy_checks_every_three_minutes_regardless_of_local_activity()
     {
-        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromHours(5), sinceAttempt: TimeSpan.FromSeconds(30), ui: true), out _));
-        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromHours(5), sinceAttempt: TimeSpan.FromMinutes(3), ui: true), out _));
+        // Plan usage is account-wide (browser, other machines), so the cadence doesn't depend on local Claude activity.
+        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(2.5), sinceAttempt: TimeSpan.FromMinutes(2.5)), out _));
+        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(3), sinceAttempt: TimeSpan.FromMinutes(3)), out var r));
+        Assert.Equal("scheduled", r);
+        Assert.Equal(T0.AddMinutes(1), P.NextPlanned(In(dataAge: TimeSpan.FromMinutes(2), sinceAttempt: TimeSpan.FromMinutes(2))));
     }
 
     [Fact]
-    public void Policy_backs_off_after_failures_up_to_an_hour()
+    public void Policy_slows_down_while_windows_is_locked()
     {
-        Assert.False(P.ShouldRefresh(In(sinceAttempt: TimeSpan.FromMinutes(5), failures: 2), out _));  // gap 8 min
-        Assert.True(P.ShouldRefresh(In(sinceAttempt: TimeSpan.FromMinutes(9), failures: 2), out _));
-        Assert.False(P.ShouldRefresh(In(sinceAttempt: TimeSpan.FromMinutes(59), failures: 20), out _)); // capped at 60 min
-        Assert.True(P.ShouldRefresh(In(sinceAttempt: TimeSpan.FromMinutes(61), failures: 20), out _));
+        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(10), sinceAttempt: TimeSpan.FromMinutes(10), locked: true), out _));
+        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(15), sinceAttempt: TimeSpan.FromMinutes(15), locked: true), out _));
     }
 
     [Fact]
-    public void Policy_refreshes_when_viewed_after_a_turn_and_on_schedule()
+    public void Policy_never_runs_inside_claude_codes_reuse_window()
     {
-        var fresh = TimeSpan.FromMinutes(1);
-        Assert.False(P.ShouldRefresh(In(dataAge: fresh, ui: true), out _));
-        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(3), ui: true), out var r1));
+        // Claude Code answers from its saved copy for about a minute: a sooner run can't be fresher.
+        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromHours(5), sinceAttempt: TimeSpan.FromSeconds(30), ui: true, manualAgo: TimeSpan.FromSeconds(1)), out _));
+        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromHours(5), sinceAttempt: TimeSpan.FromSeconds(66), ui: true), out _));
+    }
+
+    [Fact]
+    public void Policy_backs_off_1_2_4_8_15_minutes_after_failures()
+    {
+        Assert.Equal(new[] { 1, 2, 4, 8, 15, 15 }, Enumerable.Range(1, 6).Select(f => (int)P.Backoff(f).TotalMinutes));
+        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(9), sinceAttempt: TimeSpan.FromMinutes(3), failures: 3), out _)); // gap 4 min
+        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(9), sinceAttempt: TimeSpan.FromMinutes(4), failures: 3), out var r));
+        Assert.Equal("retrying", r);
+        Assert.False(P.ShouldRefresh(In(sinceAttempt: TimeSpan.FromMinutes(14), failures: 20), out _)); // capped at 15 min
+        Assert.True(P.ShouldRefresh(In(sinceAttempt: TimeSpan.FromMinutes(15), failures: 20), out _));
+    }
+
+    [Fact]
+    public void Refresh_button_runs_a_genuine_check_without_waiting_out_the_backoff()
+    {
+        // Ten failures => 15-minute backoff, but pressing Refresh tries again once the ~1-minute reuse window has passed.
+        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(30), sinceAttempt: TimeSpan.FromMinutes(2), failures: 10, manualAgo: TimeSpan.FromSeconds(5)), out var r));
+        Assert.Equal("Refresh pressed", r);
+        // Pressed within the reuse window: planned for right after it, not dropped.
+        var i = In(dataAge: TimeSpan.FromSeconds(20), sinceAttempt: TimeSpan.FromSeconds(20), manualAgo: TimeSpan.FromSeconds(1));
+        Assert.False(P.ShouldRefresh(i, out _));
+        Assert.Equal(T0.AddSeconds(45), P.NextPlanned(i));
+        Assert.True(P.ShouldRefresh(i with { Now = T0.AddSeconds(46) }, out _));
+    }
+
+    [Fact]
+    public void Policy_refreshes_on_view_and_after_a_reset()
+    {
+        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(1.5), sinceAttempt: TimeSpan.FromMinutes(1.5), ui: true), out _));
+        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(2.5), sinceAttempt: TimeSpan.FromMinutes(2.5), ui: true), out var r1));
         Assert.Contains("open", r1);
-        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(4), sinceTurnEnd: TimeSpan.FromMinutes(1)), out var r2));
-        Assert.Contains("turn", r2);
-        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(4), sinceTurnEnd: TimeSpan.FromMinutes(5)), out _)); // turn ended before the data
-        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(8), sinceActivity: TimeSpan.FromMinutes(1)), out _));
-        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(11), sinceActivity: TimeSpan.FromMinutes(1)), out _));
-        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(20), sinceActivity: TimeSpan.FromHours(2)), out _));
-        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(26), sinceActivity: TimeSpan.FromHours(2)), out _));
-    }
-
-    [Fact]
-    public void Policy_refreshes_once_a_window_resets()
-    {
-        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(5), resetIn: TimeSpan.FromSeconds(-10)), out var r));
-        Assert.Contains("reset", r);
-        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(5), resetIn: TimeSpan.FromHours(1)), out _));
+        Assert.True(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(2), sinceAttempt: TimeSpan.FromMinutes(2), resetIn: TimeSpan.FromSeconds(-10)), out var r2));
+        Assert.Contains("reset", r2);
+        Assert.False(P.ShouldRefresh(In(dataAge: TimeSpan.FromMinutes(2), sinceAttempt: TimeSpan.FromMinutes(2), resetIn: TimeSpan.FromHours(1)), out _));
     }
 
     // ------------------------------------------------------------------ reconciliation

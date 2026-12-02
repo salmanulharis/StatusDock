@@ -155,7 +155,8 @@ public sealed partial class UsageWindowViewModel : ObservableObject
 }
 
 /// <summary>State of StatusDock's automatic usage refresh (no Claude output is ever kept).</summary>
-public sealed record UsageRefreshInfo(bool AutoRefresh, DateTimeOffset? LastAttemptAt, string? Problem, bool Running);
+public sealed record UsageRefreshInfo(bool AutoRefresh, DateTimeOffset? LastAttemptAt, string? Problem, bool Running,
+    DateTimeOffset? NextAt = null, int Failures = 0);
 
 public sealed partial class UsageViewModel : ObservableObject
 {
@@ -195,9 +196,10 @@ public sealed partial class UsageViewModel : ObservableObject
         var source = u.LastSource == UsageSource.UsageReport
             ? "Claude Code's usage report (/usage, run locally — no prompt, no tokens)"
             : "Claude Code's status line";
-        var refreshNote = refresh.Running ? " · refreshing…"
-            : refresh.Problem is { } pr ? $" · last refresh failed: {pr}"
-            : refresh.AutoRefresh ? " · refreshes automatically while you use Claude and when you open StatusDock"
+        var next = refresh.NextAt is { } n && n > now ? $"{n.ToLocalTime():HH:mm}" : "now";
+        var refreshNote = refresh.Running ? " · checking…"
+            : refresh.Problem is { } pr ? $" · last check failed: {pr} · next try {next}"
+            : refresh.AutoRefresh ? $" · checked every 3 min, account-wide (next {next})"
             : hooksWithoutStatusLine ? " (updates only while Claude Code runs in a terminal)" : "";
         SourceText = u.LastRateLimitsAt is { } at
             ? $"Updated {TimeFormat.Ago(at, now)} from {source}{refreshNote}"
@@ -213,7 +215,9 @@ public sealed partial class UsageViewModel : ObservableObject
                 : integrationInstalled
                     ? "Waiting for Claude Code to report usage (it does so after a response in any session)."
                     : "Enable the Claude Code integration in Connections to receive usage.";
-        Health = u.LastRateLimitsAt is { } la && now - la <= u.StaleAfter ? new ProviderHealth(ProviderStatus.Connected, "Live", la)
+        Health = u.LastRateLimitsAt is { } lf && refresh.AutoRefresh && refresh.Problem is not null
+                ? new ProviderHealth(ProviderStatus.Stale, "Showing last fetched values", lf)
+            : u.LastRateLimitsAt is { } la && now - la <= u.StaleAfter ? new ProviderHealth(ProviderStatus.Connected, "Live", la)
             : u.LastRateLimitsAt is { } ls ? new ProviderHealth(ProviderStatus.Stale, "Last known values", ls)
             : refresh.AutoRefresh && refresh.Problem is null ? new ProviderHealth(ProviderStatus.Connecting, "Reading usage")
             : refresh.AutoRefresh ? new ProviderHealth(ProviderStatus.Unavailable, "Usage report unavailable")

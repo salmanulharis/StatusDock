@@ -57,7 +57,8 @@ public sealed class AppHost : IAsyncDisposable
         _http.DefaultRequestHeaders.UserAgent.ParseAdd($"StatusDock/{AppVersion}");
 
         Tracker = new SessionTracker(new GitAwareProjectResolver()) { HistoryRetention = TimeSpan.FromHours(Settings.ActivityRetentionHours) };
-        Usage = new UsageTracker();
+        // Checked every 3 minutes: values not renewed for 12 minutes (several missed checks) are shown as stale.
+        Usage = new UsageTracker { StaleAfter = TimeSpan.FromMinutes(12) };
         Hrm = new HrmMonitor(CreateHrmClient);
         Cli = new ClaudeCli(log) { Override = Settings.ClaudeExecutableOverride, DemoSource = profile.SessionSource };
         Bridge = new BridgeServer(log);
@@ -122,7 +123,9 @@ public sealed class AppHost : IAsyncDisposable
     public bool UsageRefreshRunning { get; private set; }
     public bool UsageAutoRefreshAvailable => !IsDemo && Settings.ClaudeUsageEnabled && Settings.ClaudeUsageAutoRefresh;
     private int _usageFailures;
-    private DateTimeOffset _usageUnsupportedUntil = DateTimeOffset.MinValue;
+    private DateTimeOffset? _usageManualAt;
+    private FileSystemWatcher? _signInWatcher;
+    private volatile bool _sessionLocked;
 
     /// <summary>Raised (on any thread) when monitored state changes.</summary>
     public event Action? StateChanged;
@@ -146,6 +149,7 @@ public sealed class AppHost : IAsyncDisposable
         if (Profile.AllowBridge) Bridge.Start();
 
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
         System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
         SystemEvents.SessionEnding += (_, _) => SaveState();
 
@@ -163,6 +167,7 @@ public sealed class AppHost : IAsyncDisposable
             // Event-driven reconciliation: a session status change triggers the official 'claude agents' list.
             _sessionWatcher = new ClaudeSessionWatcher(Log, OnClaudeSessionFileChanged);
             _sessionWatcher.EnsureStarted();
+            StartSignInWatcher();
         }
         _ = Task.Run(() => CliLoop(_cts.Token));
         _ = Task.Run(() => UsageLoop(_cts.Token));
@@ -173,11 +178,13 @@ public sealed class AppHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
         _cts.Cancel();
         _livenessTimer?.Dispose();
         _saveTimer?.Dispose();
         _sessionWatcher?.Dispose();
+        _signInWatcher?.Dispose();
         SaveState();
         Bridge.Dispose();
         _http.Dispose();
@@ -364,22 +371,53 @@ public sealed class AppHost : IAsyncDisposable
 
     public void WakeUsage() { try { _usageWake.Release(); } catch (SemaphoreFullException) { } }
 
+    /// <summary>
+    /// Refresh button: a genuine new usage check as soon as it's allowed (Claude Code reuses its last answer for about a
+    /// minute, and a failing service is retried on a backoff). Returns when the check will run.
+    /// </summary>
+    public DateTimeOffset? RequestUsageRefresh()
+    {
+        if (!UsageAutoRefreshAvailable) return null;
+        _usageManualAt = DateTimeOffset.Now;
+        WakeUsage();
+        return UsageNextAt;
+    }
+
+    /// <summary>
+    /// A failing check is retried at once (after the minimum gap) when something suggests it can work again: Claude Code
+    /// renewed its sign-in, a Claude Code session started, or the network came back.
+    /// </summary>
+    private void RetryUsageSoon(string why)
+    {
+        if (_usageFailures == 0 || !UsageAutoRefreshAvailable) return;
+        Log.Info($"Retrying Claude usage: {why}");
+        RequestUsageRefresh();
+    }
+
+    private UsageRefreshPolicy.Inputs UsageInputs(DateTimeOffset now) => new(now, UsageLastAttemptAt, _usageFailures,
+        Usage.LastRateLimitsAt, UiVisible, Usage.EarliestResetAt, _sessionLocked, _usageManualAt);
+
+    /// <summary>When the next usage check is planned (for display).</summary>
+    public DateTimeOffset? UsageNextAt => UsageAutoRefreshAvailable ? _usagePolicy.NextPlanned(UsageInputs(DateTimeOffset.Now)) : null;
+    public int UsageConsecutiveFailures => _usageFailures;
+
     private async Task UsageLoop(CancellationToken ct)
     {
-        try { await Task.Delay(TimeSpan.FromSeconds(20), ct); } catch (OperationCanceledException) { return; }
+        try { await Task.Delay(TimeSpan.FromSeconds(10), ct); } catch (OperationCanceledException) { return; }
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 var now = DateTimeOffset.Now;
-                if (UsageAutoRefreshAvailable && now >= _usageUnsupportedUntil
-                    && _usagePolicy.ShouldRefresh(new UsageRefreshPolicy.Inputs(now, UsageLastAttemptAt, _usageFailures,
-                        Usage.LastRateLimitsAt, Tracker.LastClaudeActivityAt, Tracker.LastTurnEndedAt, UiVisible, Usage.EarliestResetAt), out var reason))
+                if (UsageAutoRefreshAvailable && _usagePolicy.ShouldRefresh(UsageInputs(now), out var reason))
                     await RefreshUsageAsync(reason, ct);
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { Log.Warn("Usage refresh crashed", ex); }
-            try { await _usageWake.WaitAsync(TimeSpan.FromSeconds(30), ct); }
+            // Wake at the planned time (at most every 15 s to notice resets, unlocks and settings changes).
+            var wait = TimeSpan.FromSeconds(15);
+            if (UsageNextAt is { } next && next - DateTimeOffset.Now is var d && d > TimeSpan.FromSeconds(1) && d < wait) wait = d;
+            try { await _usageWake.WaitAsync(wait, ct); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -388,44 +426,97 @@ public sealed class AppHost : IAsyncDisposable
     {
         UsageRefreshRunning = true;
         UsageLastAttemptAt = DateTimeOffset.Now;
+        _usageManualAt = null;
         StateChanged?.Invoke();
         try
         {
             var (result, error, took) = await Cli.RunUsageReportAsync(ProbeDir, ct);
+            var outcome = result?.Outcome;
             if (result is { HasValues: true })
             {
-                UsageProblem = null;
-                if (Usage.ApplyWindows(result.Windows, result.Windows[0].ObservedAt, UsageSource.UsageReport))
+                if (Usage.ApplyReport(result.Windows, result.Fingerprint, result.Windows[0].ObservedAt))
                 {
                     _usageFailures = 0;
+                    UsageProblem = null;
                     EvaluateUsageAlerts();
-                    Log.Info($"Claude usage refreshed from the /usage report ({reason}; {took.TotalSeconds:0.0} s)");
+                    Log.Info($"Claude usage refreshed ({reason}; {took.TotalSeconds:0.0} s)");
                 }
                 else
                 {
-                    // Claude Code answered from its cache (e.g. offline): keep the original update time, retry later.
-                    _usageFailures = Math.Min(_usageFailures + 1, 3);
-                    Log.Info($"Claude usage report unchanged: Claude Code served its cached copy ({reason}; {took.TotalSeconds:0.0} s)");
+                    // Claude Code answered with a response it had already given us: it couldn't reach the usage service
+                    // (offline, or the service is limiting requests). The values keep their original time; back off.
+                    _usageFailures++;
+                    UsageProblem = "Claude Code couldn't reach the usage service (offline or rate-limited); showing the last values it fetched";
+                    Log.Info($"Claude usage unchanged: Claude Code returned its saved copy ({reason}; {took.TotalSeconds:0.0} s; retry in {_usagePolicy.Backoff(_usageFailures).TotalMinutes:0} min)");
                 }
             }
-            else if (result is { Found: false } && error is null)
+            else if (outcome == UsageReportOutcome.SignInRequired)
             {
-                // This Claude Code version doesn't offer the report: stop trying for a day (or until an update).
-                _usageUnsupportedUntil = DateTimeOffset.Now.AddHours(24);
-                UsageProblem = result.Problem;
-                Log.Info("Claude usage report not available from this Claude Code version");
+                _usageFailures++;
+                UsageProblem = result!.Problem;
+                Log.Warn($"Claude usage: Claude Code's sign-in needs renewing ({reason})");
+            }
+            else if (outcome == UsageReportOutcome.SafetyStop)
+            {
+                // The run wasn't purely the local /usage command and was stopped before it could become a model request.
+                _usageFailures++;
+                UsageProblem = result!.Problem;
+                Log.Warn($"Claude usage check stopped by the safety check ({reason}): {result.Problem}; retry in {_usagePolicy.Backoff(_usageFailures).TotalMinutes:0} min");
+            }
+            else if (outcome == UsageReportOutcome.NoReport && error is null)
+            {
+                // Usually transient (e.g. Claude Code renewing its sign-in at that moment): never a pause, just the capped
+                // backoff (1, 2, 4, 8, then every 15 minutes) until it works again.
+                _usageFailures++;
+                UsageProblem = result!.Problem;
+                Log.Warn($"Claude usage report missing ({reason}); retry in {_usagePolicy.Backoff(_usageFailures).TotalMinutes:0} min");
             }
             else
             {
                 _usageFailures++;
                 UsageProblem = result?.Problem ?? $"Couldn't run Claude Code's usage report ({error})";
-                Log.Warn($"Claude usage refresh failed ({reason}): {result?.Problem ?? error}");
+                Log.Warn($"Claude usage refresh failed ({reason}): {result?.Problem ?? error}; retry in {_usagePolicy.Backoff(_usageFailures).TotalMinutes:0} min");
             }
         }
         finally
         {
             UsageRefreshRunning = false;
             StateChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Notices when Claude Code renews or changes its sign-in, so a failing usage check is retried at once instead of
+    /// waiting out the backoff. Only the file's change notification is used: the file is never opened or read.
+    /// </summary>
+    private void StartSignInWatcher()
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(Profile.ClaudeSettingsPath);
+            if (dir is null || !Directory.Exists(dir)) return;
+            _signInWatcher = new FileSystemWatcher(dir, ".credentials.json")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime,
+                IncludeSubdirectories = false,
+            };
+            FileSystemEventHandler h = (_, _) => RetryUsageSoon("Claude Code's sign-in changed");
+            _signInWatcher.Changed += h;
+            _signInWatcher.Created += h;
+            _signInWatcher.Renamed += (_, _) => RetryUsageSoon("Claude Code's sign-in changed");
+            _signInWatcher.EnableRaisingEvents = true;
+        }
+        catch (Exception ex) { Log.Warn("Sign-in change watcher unavailable", ex); }
+    }
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect)
+            _sessionLocked = true;
+        else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect)
+        {
+            _sessionLocked = false;
+            WakeUsage(); // the regular cadence applies again at once
         }
     }
 
@@ -442,6 +533,7 @@ public sealed class AppHost : IAsyncDisposable
                 if (m.EventName is "Stop" or "StopFailure") WakeUsage(); // usage may have changed (the policy decides)
                 // SessionEnd/Stop can race with the CLI; a quick reconcile settles the state.
                 if (m.EventName is "SessionStart" or "SessionEnd") RequestCliRefresh();
+                if (m.EventName == "SessionStart") RetryUsageSoon("a Claude Code session started");
             }
             else if (e.Kind == BridgeProtocol.KindStatusLine)
             {
@@ -534,6 +626,7 @@ public sealed class AppHost : IAsyncDisposable
         {
             await Task.Delay(TimeSpan.FromSeconds(5));
             if (Hrm.OnNetworkRestored()) { Log.Info("Network available again; retrying HRM"); RequestHrmRefresh(); }
+            RetryUsageSoon("network available again");
         });
     }
 
@@ -547,6 +640,7 @@ public sealed class AppHost : IAsyncDisposable
             await Task.Delay(TimeSpan.FromSeconds(8)); // let the network come back
             RequestCliRefresh(force: true);
             RequestHrmRefresh();
+            WakeUsage(); // values older than the cadence are refreshed by the policy
         });
     }
 

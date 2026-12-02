@@ -161,10 +161,17 @@ public sealed partial class ClaudeCli
     public int? UsageProbePid { get; private set; }
 
     /// <summary>
+    /// Arguments for the usage check. All constants, passed as an argument list with no shell (a shell can rewrite
+    /// "/usage", turning it into an ordinary prompt). <see cref="UsageReport.ProbeArguments"/> explains each safeguard.
+    /// </summary>
+    public static IReadOnlyList<string> UsageProbeArguments => UsageReport.ProbeArguments;
+
+    /// <summary>
     /// Runs Claude Code's documented local <c>/usage</c> command in print mode and returns only its structured
-    /// <c>usage_report</c>. No model turn and no tokens (verified: num_turns 0, cost 0). <c>--setting-sources ""</c> keeps
-    /// the user's hooks and settings out of it; <c>--no-session-persistence</c> leaves no transcript. The output is never
-    /// logged or stored: besides the report it contains local project paths and request statistics.
+    /// <c>usage_report</c>. No model turn and no tokens (verified: num_turns 0, cost 0). The output is read line by line:
+    /// anything that isn't the local command (a model reply, thinking, a different model, a missing /usage command) stops
+    /// the process at once. The output is never logged or stored: besides the report it contains local project paths and
+    /// request statistics.
     /// </summary>
     public async Task<(UsageReportResult? result, string? error, TimeSpan duration)> RunUsageReportAsync(string workDir, CancellationToken ct)
     {
@@ -184,28 +191,42 @@ public sealed partial class ClaudeCli
                 RedirectStandardInput = true,
                 WorkingDirectory = workDir,
             };
-            foreach (var a in new[] { "-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "" })
-                psi.ArgumentList.Add(a);
+            foreach (var a in UsageProbeArguments) psi.ArgumentList.Add(a);
             psi.Environment["DISABLE_AUTOUPDATER"] = "1";
             // Not CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: reading the plan's usage is the network call we want.
             using var p = Process.Start(psi)!;
             UsageProbePid = p.Id;
-            try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+            try { p.PriorityClass = ProcessPriorityClass.Idle; } catch { }
             p.StandardInput.Close();
-            var stdout = p.StandardOutput.ReadToEndAsync(ct);
             var stderr = p.StandardError.ReadToEndAsync(ct);
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(45));
-            try { await p.WaitForExitAsync(cts.Token); }
+            var output = new System.Text.StringBuilder();
+            string? stopped = null;
+            try
+            {
+                while (await p.StandardOutput.ReadLineAsync(cts.Token) is { } line)
+                {
+                    output.Append(line).Append('\n');
+                    if (UsageReport.SafetyViolation(line) is { } why)
+                    {
+                        stopped = why;
+                        try { p.Kill(true); } catch { }
+                        break;
+                    }
+                }
+                await p.WaitForExitAsync(cts.Token);
+            }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 try { p.Kill(true); } catch { }
                 return (null, "timed out", sw.Elapsed);
             }
-            var output = await stdout;
             _ = await stderr; // drained, never surfaced (may echo local details)
-            var result = UsageReport.Parse(output, DateTimeOffset.Now);
-            if (!result.Found && p.ExitCode != 0) return (null, $"exit code {p.ExitCode}", sw.Elapsed);
+            if (stopped is not null)
+                return (new UsageReportResult(false, [], $"Stopped Claude Code: {stopped}", UsageReportOutcome.SafetyStop), null, sw.Elapsed);
+            var result = UsageReport.Parse(output.ToString(), DateTimeOffset.Now);
+            if (!result.Found && result.Outcome == UsageReportOutcome.NoReport && p.ExitCode != 0) return (null, $"exit code {p.ExitCode}", sw.Elapsed);
             return (result, null, sw.Elapsed);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

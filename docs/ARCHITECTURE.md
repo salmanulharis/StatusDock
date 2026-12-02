@@ -77,6 +77,42 @@ Each `claude agents` call costs 0.4–1.2 s of CPU in a child process (measured)
 
 It also runs when the popup or dashboard opens.
 
+## Claude plan usage
+
+StatusDock gets usage from Claude Code's documented local `/usage` command:
+- It runs `claude -p /usage --output-format stream-json --verbose --no-session-persistence --setting-sources "" --strict-mcp-config --tools "" --model statusdock-local-command-only`.
+- The run happens in StatusDock's own `claude-probe` folder, at Idle priority.
+- It reads only `usage_report.rate_limits.limits` from the output.
+- No model turn runs and no tokens are used.
+- Claude Code handles its own sign-in, token renewal and account. StatusDock never reads Claude credentials.
+
+**Safeguards against a paid request:**
+- The arguments are constants, passed as an argument list with no shell. A shell such as Git Bash can rewrite `/usage` into a path, which turns it into an ordinary prompt.
+- The model name doesn't exist, so a prompt sent by mistake is refused by the API (404, 0 tokens).
+- `UsageReport.SafetyViolation` checks each output line as it arrives. It kills the process if the session reports any other model, has no `/usage` command, or shows thinking, a model reply, streamed events, a rate-limit event or a turn.
+
+Measured with Claude Code 2.1.333:
+- **Cost:** 2.8 s of wall time and 2.7 s of CPU per check. Without `--strict-mcp-config --tools ""` it was 4.3 s of CPU, because all claude.ai connectors were contacted.
+- **Saved answer:** Claude Code reuses its last usage response for about a minute (between 40 and 90 s), and longer when it can't reach the usage service.
+- **Cursor panel:** it does not refresh usage on its own, so StatusDock has to ask.
+
+Rules (`UsageRefreshPolicy`, `UsageTracker.ApplyReport`):
+
+| Situation | Behaviour |
+|---|---|
+| Normal | Check every 3 min, regardless of local Claude activity, because plan usage is account-wide |
+| Windows locked | Every 15 min; check immediately on unlock and after resume |
+| Popup or dashboard opened | Check if the values are more than 2 min old |
+| Refresh pressed | Real check now, or right after the 65-s minimum gap; skips the failure backoff |
+| Failure (no report, sign-in problem, safety stop, timeout), or a response already seen | Back off 1, 2, 4, 8, then 15 min; never paused for longer |
+| Sign-in file change notification, Claude Code `SessionStart` or network back, while failing | Retry at once (after the minimum gap). The sign-in file is never opened |
+| Response fingerprint (percentages plus exact `resets_at` strings) already seen | Ignored: values and time unchanged. Fingerprints are kept across restarts |
+| New response | Replaces all usage-report windows. Windows with a newer status-line observation are kept |
+
+Values older than 12 min are shown as stale. The taskbar strip, popup and dashboard all read one `UsageViewModel` built from one `UsageTracker`, so they always show the same values.
+
+## HRM polling
+
 HRM is polled every 5 minutes for `/me/status` and yesterday + today. The 14-day history is fetched every 30 minutes, and punch rows only if the key allows them. Retries back off from 1 to 30 minutes. A revoked key or a missing permission is checked every 30 minutes. HRM retries about 5 s after the network comes back, and again after resume from sleep.
 
 ## Adding an integration

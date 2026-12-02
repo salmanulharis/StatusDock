@@ -61,27 +61,60 @@ public sealed class UsageTracker
         get { lock (_gate) return _windows.Values.Where(w => w.ResetsAt is not null).Select(w => w.ResetsAt).Min(); }
     }
 
+    // Fingerprints of usage-report fetches already applied (oldest first). Claude Code keeps only its latest response, so a
+    // fingerprint we've seen is either a repeat of what we show or an older copy: never newer.
+    private readonly List<string> _seenReports = [];
+    private const int SeenReportsKept = 64;
+
+    /// <summary>When the values last came from a fetch StatusDock hadn't seen before (null if never).</summary>
+    public DateTimeOffset? LastFreshReportAt { get; private set; }
+
     /// <summary>
-    /// Apply windows from Claude Code's usage report. Newer observations per window win.
-    /// Claude Code caches its usage response and serves the cached copy again (also when offline). A cached copy is
-    /// recognisable: same percentage and the exact same reset timestamp (which carries the fetch's sub-second offset).
-    /// Such a repeat keeps its original observation time, so cached values are never presented as just updated.
+    /// Apply Claude Code's usage report.
+    /// <para>Claude Code saves its last usage response and serves it again for about a minute, and whenever it can't reach
+    /// the usage service. A saved copy is recognisable by its <paramref name="fingerprint"/> (the exact reset timestamps carry
+    /// the fetch's sub-second offset). A repeat, or any copy seen before, changes nothing: it keeps the original observation
+    /// time, so saved values are never presented as just updated, and an older copy can never replace newer values.</para>
+    /// <para>A new fetch is authoritative for the report's windows: report windows it no longer lists (an account switch,
+    /// a model-specific limit that ended) are removed. Windows observed more recently through the status line are kept.</para>
     /// </summary>
-    /// <returns>True when at least one window carried a fresh observation.</returns>
-    public bool ApplyWindows(IReadOnlyList<UsageWindow> windows, DateTimeOffset at, UsageSource source)
+    /// <returns>True when the report was a fetch not seen before.</returns>
+    public bool ApplyReport(IReadOnlyList<UsageWindow> windows, string? fingerprint, DateTimeOffset at)
     {
         if (windows.Count == 0) return false;
+        fingerprint ??= string.Join('|', windows.Select(w => $"{w.Key}={w.UsedPercentage}@{w.ResetsAt?.ToString("O")}"));
+        lock (_gate)
+        {
+            if (_seenReports.Contains(fingerprint)) return false;
+            _seenReports.Add(fingerprint);
+            if (_seenReports.Count > SeenReportsKept) _seenReports.RemoveAt(0);
+
+            foreach (var stale in _windows.Values.Where(e => e.Source == UsageSource.UsageReport && e.ObservedAt <= at
+                         && windows.All(w => !w.Key.Equals(e.Key, StringComparison.OrdinalIgnoreCase))).Select(e => e.Key).ToList())
+                _windows.Remove(stale);
+            foreach (var w in windows)
+            {
+                if (_windows.TryGetValue(w.Key, out var existing) && existing.ObservedAt > at) continue; // newer status line
+                _windows[w.Key] = w with { ObservedAt = at, Source = UsageSource.UsageReport };
+            }
+            if (LastRateLimitsAt is null || at >= LastRateLimitsAt) LastSource = UsageSource.UsageReport;
+            LastRateLimitsAt = Max(LastRateLimitsAt, at);
+            LastFreshReportAt = Max(LastFreshReportAt, at);
+        }
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>Compatibility wrapper (tests, demo): a usage report without a known fingerprint.</summary>
+    public bool ApplyWindows(IReadOnlyList<UsageWindow> windows, DateTimeOffset at, UsageSource source)
+    {
+        if (source == UsageSource.UsageReport) return ApplyReport(windows, null, at);
         var fresh = false;
         lock (_gate)
         {
             foreach (var w in windows)
             {
-                if (_windows.TryGetValue(w.Key, out var existing))
-                {
-                    if (existing.ObservedAt > w.ObservedAt) continue;
-                    if (source == UsageSource.UsageReport && existing.Source == UsageSource.UsageReport
-                        && existing.ResetsAt == w.ResetsAt && existing.UsedPercentage == w.UsedPercentage) continue; // cached repeat
-                }
+                if (_windows.TryGetValue(w.Key, out var existing) && existing.ObservedAt > w.ObservedAt) continue;
                 _windows[w.Key] = w;
                 fresh = true;
             }
@@ -165,7 +198,8 @@ public sealed class UsageTracker
     public string Serialize()
     {
         lock (_gate)
-            return JsonSerializer.Serialize(new Persisted(LastStatusLineAt, LastRateLimitsAt, _windows.Values.ToList(), LastSource), JsonDefaults.Options);
+            return JsonSerializer.Serialize(new Persisted(LastStatusLineAt, LastRateLimitsAt, _windows.Values.ToList(), LastSource,
+                _seenReports.ToList(), LastFreshReportAt), JsonDefaults.Options);
     }
 
     public void Restore(string json)
@@ -179,6 +213,11 @@ public sealed class UsageTracker
             LastRateLimitsAt = Max(LastRateLimitsAt, p.LastRateLimitsAt);
             foreach (var w in p.Windows)
                 if (!_windows.TryGetValue(w.Key, out var e) || e.ObservedAt < w.ObservedAt) _windows[w.Key] = w;
+            // Remember fetches already shown, so Claude Code's saved copy isn't taken as new after a restart.
+            foreach (var f in p.SeenReports ?? [])
+                if (!_seenReports.Contains(f)) _seenReports.Add(f);
+            while (_seenReports.Count > SeenReportsKept) _seenReports.RemoveAt(0);
+            LastFreshReportAt = Max(LastFreshReportAt, p.LastFreshReportAt);
         }
         Changed?.Invoke();
     }
@@ -193,7 +232,7 @@ public sealed class UsageTracker
     }
 
     private sealed record Persisted(DateTimeOffset? LastStatusLineAt, DateTimeOffset? LastRateLimitsAt, List<UsageWindow> Windows,
-        UsageSource? LastSource = null);
+        UsageSource? LastSource = null, List<string>? SeenReports = null, DateTimeOffset? LastFreshReportAt = null);
 
     private static DateTimeOffset? Max(DateTimeOffset? a, DateTimeOffset? b) => a is null ? b : b is null ? a : a > b ? a : b;
 }
