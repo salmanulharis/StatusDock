@@ -89,7 +89,8 @@ public sealed class AppSettings
     }
 
     // HRM
-    public string HrmOrigin { get; set; } = "https://hrm.example.com";
+    /// <summary>Your HRM site, e.g. https://hrm.example.com. No default: set when a key is verified in Connections.</summary>
+    public string HrmOrigin { get; set; } = "";
     public bool HrmEnabled { get; set; } = true;
     public int HrmTargetMinutes { get; set; } = 8 * 60;
     public int HrmSyncMinutes { get; set; } = 5;

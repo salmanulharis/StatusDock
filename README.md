@@ -26,8 +26,8 @@ Download the latest ZIP from the repository's **Releases** page, extract it, and
 
 | ZIP | For |
 |---|---|
-| `StatusDock-v0.1.3-win-x64.zip` | Most Windows PCs (Intel or AMD) |
-| `StatusDock-v0.1.3-win-arm64.zip` | Windows on ARM |
+| `StatusDock-v0.1.5-win-x64.zip` | Most Windows PCs (Intel or AMD) |
+| `StatusDock-v0.1.5-win-arm64.zip` | Windows on ARM |
 
 | Program in the ZIP | Use it when |
 |---|---|
@@ -38,7 +38,7 @@ The ARM64 ZIP contains the same two programs with an `-arm64` suffix.
 
 Windows SmartScreen may warn that the publisher is unknown, because the builds are **not code-signed**. Choose **More info › Run anyway**. Each release includes `SHA256SUMS.txt` so you can check the download first.
 
-Supported systems: Windows 11, and Windows 10 1809 or later (x64 or ARM64). Version 0.1.3 is a pre-release: it has been tested on Windows 11 x64 only.
+Supported systems: Windows 11, and Windows 10 1809 or later (x64 or ARM64). Version 0.1.5 is a pre-release: it has been tested on Windows 11 x64 only.
 
 ## First-time setup (about 2 minutes, all steps optional)
 
@@ -52,7 +52,7 @@ When StatusDock starts for the first time it opens **Connections**.
 2. **HRM: connect with a read-only key.**
    1. In HRM, open **Account › Integrations & API**.
    2. Create a key with only the **`attendance.read`** scope. You can also add `attendance.punches.read` to see your punch list.
-   3. Paste the key into StatusDock and click **Verify & save**.
+   3. In StatusDock, enter your HRM site's address (for example `https://hrm.example.com`), paste the key and click **Verify & save**.
    - StatusDock checks the key with a read-only request before saving it.
    - The key is stored in **Windows Credential Manager**, never in a file.
    - StatusDock never punches in or out.
@@ -213,3 +213,13 @@ build/                  release script (Velopack installer + portable exe)
 .github/workflows/      CI: unit tests and build on every push and pull request
 tools/                  icon generator
 ```
+
+## Contributing and security
+
+Issues and pull requests are welcome. Run `dotnet test tests/StatusDock.Core.Tests` before opening a pull request; CI runs the same tests. Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+StatusDock is released under the [MIT License](LICENSE).
+
+StatusDock is an independent project. It is not affiliated with or endorsed by Anthropic; Claude and Claude Code are Anthropic's products.

@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
-    <Version>0.1.4</Version>
+    <Version>0.1.5</Version>
     <Company>StatusDock</Company>
     <Product>StatusDock</Product>
-    <Copyright>StatusDock contributors</Copyright>
+    <Copyright>Copyright (c) 2026 Salmanul Haris. MIT License.</Copyright>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

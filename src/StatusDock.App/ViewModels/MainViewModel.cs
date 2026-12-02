@@ -316,10 +316,20 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenHrmWebsite() => OpenUrl(_host.Settings.HrmOrigin);
+    private void OpenHrmWebsite() => OpenHrmPage("");
 
     [RelayCommand]
-    private void OpenHrmApiKeys() => OpenUrl(_host.Settings.HrmOrigin.TrimEnd('/') + "/account/integrations");
+    private void OpenHrmApiKeys() => OpenHrmPage("/account/integrations");
+
+    private void OpenHrmPage(string path)
+    {
+        if (!Uri.TryCreate(_host.Settings.HrmOrigin, UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps)
+        {
+            HrmMessage = "Enter your HRM address (https://…) and verify a key first.";
+            return;
+        }
+        OpenUrl(origin.GetLeftPart(UriPartial.Authority) + path);
+    }
 
     [RelayCommand]
     private void OpenDataFolder() => OpenUrl(_host.Paths.Root);

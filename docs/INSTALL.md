@@ -6,8 +6,8 @@ Open the repository's **Releases** page and download the ZIP for your PC:
 
 | Your Windows | Download |
 |---|---|
-| Most PCs (Intel or AMD) | `StatusDock-v0.1.3-win-x64.zip` |
-| Windows on ARM (for example Snapdragon laptops) | `StatusDock-v0.1.3-win-arm64.zip` |
+| Most PCs (Intel or AMD) | `StatusDock-v0.1.5-win-x64.zip` |
+| Windows on ARM (for example Snapdragon laptops) | `StatusDock-v0.1.5-win-arm64.zip` |
 
 Not sure which one? Open *Settings › System › About* and look at **System type**: "x64-based processor" means x64, "ARM-based processor" means ARM64.
 
@@ -18,7 +18,7 @@ Requirements: Windows 11, or Windows 10 1809 or later. No .NET installation and 
 Download `SHA256SUMS.txt` from the same release, then run this in PowerShell in your Downloads folder:
 
 ```powershell
-Get-FileHash .\StatusDock-v0.1.3-win-x64.zip -Algorithm SHA256
+Get-FileHash .\StatusDock-v0.1.5-win-x64.zip -Algorithm SHA256
 ```
 
 The hash must match the line for that file in `SHA256SUMS.txt` (the comparison is not case-sensitive).
@@ -46,7 +46,7 @@ StatusDock is **not code-signed** yet, so Windows may show "Windows protected yo
 StatusDock opens **Connections**. Every step is optional:
 
 1. **Claude Code:** click *Enable / repair…*, review the preview of exactly what will change in `~/.claude/settings.json`, then confirm. A backup is made first.
-2. **HRM:** in your HRM site open *Account › Integrations & API*, create a key with only the `attendance.read` scope (add `attendance.punches.read` for the punch list), paste it into StatusDock and click *Verify & save*.
+2. **HRM:** in your HRM site open *Account › Integrations & API*, create a key with only the `attendance.read` scope (add `attendance.punches.read` for the punch list), enter your HRM site's address in StatusDock, paste the key and click *Verify & save*.
 3. **Settings:** set your daily target hours and choose what the taskbar strip shows.
 
 The live numbers then appear on the taskbar next to the tray. If Windows hides the tray icon behind **^**, drag it onto the taskbar.

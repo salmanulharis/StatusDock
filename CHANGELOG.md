@@ -2,6 +2,17 @@
 
 All notable changes to StatusDock are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.5] - 2026-12-02
+
+First public release. The source is now available under the MIT License.
+
+### Changed
+- **No built-in HRM address.** StatusDock no longer assumes a particular HRM site. Enter your HRM site's address in *Connections* when you add your key. Existing installs keep the address they already saved.
+- The *Open HRM* buttons ask for an address first instead of opening an empty link.
+
+### Added
+- `LICENSE` (MIT) and `SECURITY.md` with private vulnerability reporting.
+
 ## [0.1.4] - 2026-12-02
 
 ### Fixed

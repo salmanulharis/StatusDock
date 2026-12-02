@@ -117,6 +117,14 @@ public class DemoIsolationTests : IDisposable
     }
 
     [Fact]
+    public void Production_settings_have_no_built_in_hrm_address()
+    {
+        // The user enters their own HRM site; no organisation's host is baked into the app.
+        Assert.Equal("", new AppSettings().HrmOrigin);
+        Assert.Equal("", AppSettings.Load(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "missing.json")).HrmOrigin);
+    }
+
+    [Fact]
     public async Task Demo_network_handler_blocks_real_hosts_without_sending_anything()
     {
         var handler = new DemoHttpHandler();

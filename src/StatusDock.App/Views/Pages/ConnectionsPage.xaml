@@ -73,7 +73,7 @@
                         </Grid.RowDefinitions>
                         <TextBlock Text="HRM address" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
                         <TextBox x:Name="OriginBox" Grid.Column="1" Text="{Binding HrmOrigin, Mode=OneWay}" MinHeight="32" VerticalContentAlignment="Center"
-                                 AutomationProperties.Name="HRM address"/>
+                                 AutomationProperties.Name="HRM address" ToolTip="Your HRM site, for example https://hrm.example.com"/>
                         <TextBlock Grid.Row="2" Text="API key" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
                         <PasswordBox x:Name="KeyBox" Grid.Row="2" Grid.Column="1" MinHeight="32" VerticalContentAlignment="Center"
                                      AutomationProperties.Name="HRM API key" ToolTip="hrm_&lt;prefix&gt;_&lt;secret&gt;"/>
