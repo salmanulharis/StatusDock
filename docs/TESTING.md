@@ -1,4 +1,4 @@
-# StatusDock test report (0.1.2, updated for 0.1.3)
+# StatusDock test report (0.1.2, updated for 0.1.3 and 0.1.4)
 
 **Test machine:**
 - Windows 11 Pro (build 26300), x64, with two 1920×1080 monitors at 100 %.
@@ -15,7 +15,7 @@ Every result carries one of these labels:
 
 ## 1. Automated tests (SIMULATED)
 
-`dotnet test tests/StatusDock.Core.Tests`: **142 passed, 0 failed** (0.1.3).
+`dotnet test tests/StatusDock.Core.Tests`: **157 passed, 0 failed** (0.1.4; 142 in 0.1.3).
 
 | Area | What is covered |
 |---|---|
@@ -94,6 +94,36 @@ Every result carries one of these labels:
 | Memory and CPU, 10 minutes with several active Cursor sessions | **LIVE ✅** private memory flat at 288–293 MB (no growth); working set trimmed back to 36–63 MB; handles 865–916; threads 47–53; CPU 1.13 % of one core |
 | Settings, HRM key, Claude integration, taskbar preferences after the update | **LIVE ✅** `settings.json` not rewritten; HRM key present and attendance syncing; Claude `settings.json` unchanged (14 hooks plus status line); strip on, Compact, same items and order |
 | Resource use, 3 minutes steady state | **LIVE** 2.25 % of one core for StatusDock itself over 3 minutes, including a popup open; the usage report adds about 4 s of CPU per run in a separate low-priority process, which works out to under 1 % of a core while Claude is in use |
+
+## 5b. Claude usage synchronisation (0.1.4)
+
+**Root cause of the stale values in 0.1.3**, from the app log of 1–2 Dec:
+- Checks succeeded every few minutes until 09:26.
+- At 09:43:19 one `/usage` run returned no report. Claude Code rewrote its sign-in file 17 s later, so the miss coincided with a sign-in renewal.
+- 0.1.3 treated any single miss as "this Claude Code version doesn't support the report" and paused usage checks for 24 hours, so the strip stayed at 42 %.
+- Separately, the Refresh button never ran a usage check.
+
+**The accidental cost reported during the investigation:**
+- Two manual test runs typed in Git Bash (not StatusDock) had `/usage` rewritten by MSYS into `C:/Program Files/Git/usage`. Claude Code received that as a prompt and ran a real model turn: `num_turns` 1, $0.110 and $0.101 at API-equivalent rates.
+- StatusDock passes its arguments without a shell and was not involved. In every StatusDock check where the output was examined, `num_turns` was 0 and the cost 0.
+- 0.1.4 adds safeguards so that even an accidental prompt cannot be processed (below).
+
+| Check | Result |
+|---|---|
+| 15 new unit tests: <br>• response fingerprints, including after a restart <br>• an older copy never replacing newer values <br>• a changed percentage with an identical reset timestamp counted as new <br>• the same percentage from a new fetch counted as fresh <br>• account switch <br>• 3-minute, locked and on-view cadence <br>• backoff of 1, 2, 4, 8, 15 min and never longer <br>• Refresh skipping the backoff but respecting the 65-s gap <br>• sign-in classification <br>• safety check on a replay of the accidental model turn <br>• constant arguments <br>• scheduler consistency over 20,000 random states | **SIMULATED ✅** |
+| Claude Code's saved answer (2.1.333) | **LIVE ✅** reused for about a minute: 30 s after a fetch the response was reused; 103 s after, it was fetched again. It is stored in `~/.claude.json` with `fetchedAtMs`. The Cursor extension did not refresh it in 6 minutes of active use, so StatusDock has to ask |
+| Each fetch has its own sub-second offset in `resets_at` | **LIVE ✅** 7 consecutive fetches, all different. Two fetches with identical percentages (15/45/4) were both recognised as fresh |
+| `--model statusdock-local-command-only` with `/usage` | **LIVE ✅** report unchanged; init reports the safeguard model |
+| `--model statusdock-local-command-only` with a non-command prompt (simulated accident) | **LIVE ✅** API refused it: `unrecognized_model` (HTTP 404), 0 input and 0 output tokens |
+| Lighter check (`--strict-mcp-config --tools ""`) | **LIVE ✅** CPU per check 4.3 s → 2.7 s and wall time 5.5 s → 2.8 s; 24 claude.ai connectors no longer contacted. `--bare` was rejected: it drops the plan limits |
+| The command StatusDock actually runs (captured from the live process) | **LIVE ✅** `claude -p /usage --output-format stream-json --verbose --no-session-persistence --setting-sources "" --strict-mcp-config --tools "" --model statusdock-local-command-only`, at Idle priority |
+| Automatic sync, 0.1.4 (first build, 10:27–10:39), 5 cycles | **LIVE ✅** every 3 min; 5-hour 7 → 12 → 13 → 15 → 15 %, weekly 44 → 45 %; values and reset times identical to Claude Code's own data each time; each a genuine new fetch |
+| Automatic sync, final build `454e287` (11:00–11:06) | **LIVE ✅** checks at 11:00:48, 11:03:48 and 11:06:48 (exactly 3:00 apart, 2.6–3.0 s each); 23/46/4 → 23/46/4 → 24/46/4 %, identical to Claude Code's data and reset times; no warnings |
+| Refresh pressed 23 s after a check (popup button, via UI Automation) | **LIVE ✅** genuine check started at the end of the 65-s gap (10:56:19.6) and finished at 10:56:22.4. In the first build it was up to 15 s late; fixed in `454e287` |
+| Refresh pressed 89 s after a check | **LIVE ✅** genuine check immediately: pressed 10:57:45.6, finished 10:57:48.5 |
+| Resource use, 10 minutes, final build | **LIVE ✅** StatusDock itself 0.85 % of one core; private memory 246 → 242 MB; working set 43 MB. Plus one 2.6–3.0 s Idle-priority check every 3 min |
+| Settings and connections after upgrading 0.1.3 → 0.1.4 (installer) | **LIVE ✅** `settings.json` and the integration manifest byte-identical; Claude settings unchanged (14 hooks plus status line); HRM credential present and HRM synced at 10:55:37 after the restart; autostart entry unchanged |
+| Sign-in expiry, network loss, sign-in renewal triggering an immediate retry | **NOT TESTED** live: it would mean signing you out of Claude Code or cutting the network. Unit-tested. Without the trigger, the capped backoff still recovers within 15 min |
 
 ## 6. Not yet tested
 
