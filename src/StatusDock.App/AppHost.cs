@@ -416,7 +416,9 @@ public sealed class AppHost : IAsyncDisposable
             catch (Exception ex) { Log.Warn("Usage refresh crashed", ex); }
             // Wake at the planned time (at most every 15 s to notice resets, unlocks and settings changes).
             var wait = TimeSpan.FromSeconds(15);
-            if (UsageNextAt is { } next && next - DateTimeOffset.Now is var d && d > TimeSpan.FromSeconds(1) && d < wait) wait = d;
+            // (a planned time that's already due or less than a second away gets a short wait, not the full 15 s)
+            if (UsageNextAt is { } next && next - DateTimeOffset.Now is var d && d < wait)
+                wait = d > TimeSpan.Zero ? d + TimeSpan.FromMilliseconds(200) : TimeSpan.FromMilliseconds(500);
             try { await _usageWake.WaitAsync(wait, ct); }
             catch (OperationCanceledException) { return; }
         }

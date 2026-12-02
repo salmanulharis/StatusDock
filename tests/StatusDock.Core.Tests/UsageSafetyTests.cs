@@ -91,6 +91,26 @@ public class UsageSafetyTests
     }
 
     [Fact]
+    public void Whenever_the_planned_time_has_come_a_check_runs()
+    {
+        // The scheduler sleeps until NextPlanned; if that time could arrive without ShouldRefresh agreeing, it would spin.
+        var p = new UsageRefreshPolicy();
+        var rnd = new Random(42);
+        TimeSpan? Ago(int maxMin) => rnd.Next(4) == 0 ? null : TimeSpan.FromSeconds(rnd.Next(0, maxMin * 60));
+        for (var n = 0; n < 20000; n++)
+        {
+            var attempt = Ago(40);
+            var data = Ago(60);
+            var i = new UsageRefreshPolicy.Inputs(T0, T0 - attempt, rnd.Next(5) == 0 ? rnd.Next(1, 8) : 0, T0 - data,
+                rnd.Next(2) == 0, rnd.Next(3) == 0 ? T0 + TimeSpan.FromMinutes(rnd.Next(-20, 20)) : null, rnd.Next(4) == 0,
+                rnd.Next(4) == 0 ? T0 - TimeSpan.FromSeconds(rnd.Next(0, 300)) : null);
+            var planned = p.NextPlanned(i);
+            var at = planned > T0 ? planned : T0;
+            Assert.True(p.ShouldRefresh(i with { Now = at }, out _), $"planned {planned:HH:mm:ss} but no check: {i}");
+        }
+    }
+
+    [Fact]
     public void Persistent_failures_never_pause_longer_than_fifteen_minutes()
     {
         var p = new UsageRefreshPolicy();
