@@ -189,6 +189,7 @@
 
             <!-- Widgets (order and visibility are user-configurable) -->
             <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                <StackPanel>
                 <ItemsControl ItemsSource="{Binding Widgets}" Focusable="False">
                     <ItemsControl.ItemTemplateSelector>
                         <v:WidgetTemplateSelector/>
@@ -199,6 +200,19 @@
                         </Style>
                     </ItemsControl.ItemContainerStyle>
                 </ItemsControl>
+                    <Button Style="{StaticResource SD.CardButton}" Margin="0,8,0,0"
+                            Command="{Binding NavigateCommand}" CommandParameter="codex" AutomationProperties.Name="Codex usage details"
+                            Visibility="{Binding ShowCodex, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="CODEX" Style="{StaticResource SD.SectionTitle}"/>
+                            <ContentControl Content="{Binding CodexFiveHourRow}" ContentTemplate="{StaticResource UsageRow}" Focusable="False"
+                                            Visibility="{Binding Settings.CodexUsageEnabled, Converter={StaticResource BoolToVis}}"/>
+                            <ContentControl Content="{Binding CodexWeeklyRow}" ContentTemplate="{StaticResource UsageRow}" Focusable="False"
+                                            Visibility="{Binding Settings.CodexUsageEnabled, Converter={StaticResource BoolToVis}}"/>
+                            <TextBlock Text="{Binding CodexSummary}" Style="{StaticResource SD.Muted}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
             </ScrollViewer>
 
             <!-- Footer -->

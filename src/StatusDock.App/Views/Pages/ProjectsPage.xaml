@@ -12,19 +12,21 @@
 
         <StackPanel>
             <TextBlock Text="Projects" Style="{StaticResource SD.Title}"/>
-            <TextBlock Text="{Binding SourceText}" Style="{StaticResource SD.Caption}" Margin="0,2,0,0" TextWrapping="Wrap" TextTrimming="None"/>
+            <TextBlock Text="{Binding VisibleSourceText}" Style="{StaticResource SD.Caption}" Margin="0,2,0,0" TextWrapping="Wrap" TextTrimming="None"/>
+            <ComboBox ItemsSource="{Binding Providers}" SelectedItem="{Binding ProviderFilter}" Width="150"
+                      HorizontalAlignment="Left" Margin="0,8,0,0" AutomationProperties.Name="Filter by provider"/>
         </StackPanel>
 
         <!-- Summary chips -->
         <WrapPanel Grid.Row="1" Margin="0,14,0,0">
-            <Border Style="{StaticResource SD.Chip}"><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding ActiveProjects, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" active projects"/></TextBlock></Border>
-            <Border Style="{StaticResource SD.Chip}" ToolTip="{Binding RunningTooltip}"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Running}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding Running, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" "/><Run Text="{Binding RunningLabel, Mode=OneWay}"/></TextBlock></StackPanel></Border>
-            <Border Style="{StaticResource SD.Chip}"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Waiting}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding Waiting, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" waiting for you"/></TextBlock></StackPanel></Border>
-            <Border Style="{StaticResource SD.Chip}" ToolTip="{Binding BackgroundTooltip}"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9F5;" Style="{StaticResource SD.Icon}" FontSize="11" Margin="0,0,6,0" Foreground="{x:Static vm:Palette.Background}"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding Background, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" "/><Run Text="{Binding BackgroundLabel, Mode=OneWay}"/></TextBlock></StackPanel></Border>
-            <Border Style="{StaticResource SD.Chip}"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Responded}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding Responded, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" responded"/></TextBlock></StackPanel></Border>
-            <Border Style="{StaticResource SD.Chip}"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Idle}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding Idle, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" idle"/></TextBlock></StackPanel></Border>
-            <Border Style="{StaticResource SD.Chip}" Visibility="{Binding Unknown, Converter={StaticResource ZeroToVis}, ConverterParameter=invert}"
-                    ToolTip="StatusDock doesn't have enough evidence to say what these sessions are doing."><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Unknown}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding Unknown, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" unknown"/></TextBlock></StackPanel></Border>
+            <Border Style="{StaticResource SD.Chip}"><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding VisibleActiveProjects, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" active projects"/></TextBlock></Border>
+            <Border Style="{StaticResource SD.Chip}" ToolTip="{Binding VisibleRunningTooltip}"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Running}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding VisibleCounts.Running, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" "/><Run Text="{Binding VisibleRunningLabel, Mode=OneWay}"/></TextBlock></StackPanel></Border>
+            <Border Style="{StaticResource SD.Chip}"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Waiting}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding VisibleCounts.Waiting, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" waiting for you"/></TextBlock></StackPanel></Border>
+            <Border Style="{StaticResource SD.Chip}" ToolTip="{Binding BackgroundTooltip}"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9F5;" Style="{StaticResource SD.Icon}" FontSize="11" Margin="0,0,6,0" Foreground="{x:Static vm:Palette.Background}"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding VisibleCounts.Background, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" "/><Run Text="{Binding VisibleBackgroundLabel, Mode=OneWay}"/></TextBlock></StackPanel></Border>
+            <Border Style="{StaticResource SD.Chip}"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Responded}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding VisibleCounts.Responded, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" responded"/></TextBlock></StackPanel></Border>
+            <Border Style="{StaticResource SD.Chip}"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Idle}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding VisibleCounts.Idle, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" idle"/></TextBlock></StackPanel></Border>
+            <Border Style="{StaticResource SD.Chip}" Visibility="{Binding VisibleCounts.Unknown, Converter={StaticResource ZeroToVis}, ConverterParameter=invert}"
+                    ToolTip="StatusDock doesn't have enough evidence to say what these sessions are doing."><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource SD.Dot}" Fill="{x:Static vm:Palette.Unknown}" Margin="0,0,6,0"/><TextBlock Style="{StaticResource SD.Caption}"><Run Text="{Binding VisibleCounts.Unknown, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" unknown"/></TextBlock></StackPanel></Border>
         </WrapPanel>
 
         <!-- Toolbar -->
@@ -79,6 +81,7 @@
                                                             <TextBlock Text="{Binding BackgroundBadge}" FontSize="11" Foreground="{x:Static vm:Palette.BackgroundText}"/>
                                                         </Border>
                                                     </StackPanel>
+                                                    <TextBlock Text="{Binding Providers}" Style="{StaticResource SD.Muted}"/>
                                                     <TextBlock Text="{Binding Path}" Style="{StaticResource SD.Muted}" ToolTip="{Binding Path}"/>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -135,11 +138,11 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <Border Style="{StaticResource SD.Card}" Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SD.Card}" Visibility="{Binding View.IsEmpty, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="No Claude Code sessions yet" Style="{StaticResource SD.CardTitle}"/>
+                            <TextBlock Text="{Binding EmptyTitle}" Style="{StaticResource SD.CardTitle}"/>
                             <TextBlock Style="{StaticResource SD.Body}" Foreground="{DynamicResource SD.TextSecondary}" Margin="0,4,0,0"
-                                       Text="Start Claude Code in Cursor (extension or terminal) and its sessions appear here automatically. Only local metadata is used — never prompts, code or terminal output."/>
+                                       Text="{Binding EmptyText}"/>
                         </StackPanel>
                     </Border>
 
@@ -149,9 +152,9 @@
             </ScrollViewer>
 
             <!-- Activity feed -->
-            <Border Grid.Column="1" Style="{StaticResource SD.Card}" Margin="4,0,0,20" VerticalAlignment="Top">
+            <Border Grid.Column="1" Style="{StaticResource SD.Card}" Margin="4,0,0,20" VerticalAlignment="Top" Visibility="{Binding ShowClaudeActivity, Converter={StaticResource BoolToVis}}">
                 <StackPanel>
-                    <TextBlock Text="Recent activity" Style="{StaticResource SD.CardTitle}" Margin="0,0,0,8"/>
+                    <TextBlock Text="Recent Claude activity" Style="{StaticResource SD.CardTitle}" Margin="0,0,0,8"/>
                     <TextBlock Text="{Binding ActivityEmptyText}" Style="{StaticResource SD.Muted}" TextWrapping="Wrap" TextTrimming="None"
                                Visibility="{Binding Activity.Count, Converter={StaticResource ZeroToVis}}"/>
                     <ItemsControl ItemsSource="{Binding Activity}" Focusable="False">

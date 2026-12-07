@@ -1,0 +1,48 @@
+<UserControl x:Class="StatusDock.App.Views.Pages.CodexPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="28,24,28,20">
+            <TextBlock Text="Codex usage" Style="{StaticResource SD.Title}"/>
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="Connection" Style="{StaticResource SD.CardTitle}"/>
+                    <TextBlock Text="{Binding CodexConnection}" Style="{StaticResource SD.Caption}" TextWrapping="Wrap" TextTrimming="None" Margin="0,8,0,4"/>
+                    <TextBlock Text="{Binding CodexSessionStatus}" Style="{StaticResource SD.Caption}" TextWrapping="Wrap" TextTrimming="None"/>
+                    <TextBlock Text="{Binding CodexDiagnostics}" Style="{StaticResource SD.Muted}" TextWrapping="Wrap" TextTrimming="None" Margin="0,4,0,0"/>
+                    <TextBlock Text="{Binding CodexSummary}" Style="{StaticResource SD.Caption}" TextWrapping="Wrap" TextTrimming="None" Margin="0,4,0,0"/>
+                    <WrapPanel Margin="0,12,0,0">
+                        <Button Content="Refresh usage" Command="{Binding RefreshCodexCommand}" Style="{StaticResource SD.Button}" Margin="0,0,8,0"/>
+                        <Button Content="View projects" Command="{Binding NavigateCommand}" CommandParameter="projects" Style="{StaticResource SD.Button}"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="Account limits" Style="{StaticResource SD.CardTitle}"/>
+                    <TextBlock Text="{Binding CodexFiveHour}" Style="{StaticResource SD.Caption}" Margin="0,8,0,4"/>
+                    <TextBlock Text="{Binding CodexWeekly}" Style="{StaticResource SD.Caption}"/>
+                    <ItemsControl ItemsSource="{Binding CodexExtraLimits}" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate><TextBlock Text="{Binding}" Style="{StaticResource SD.Caption}" TextWrapping="Wrap"/></DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding CodexCredits}" Style="{StaticResource SD.Caption}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel IsEnabled="{Binding CodexCanConfigure}">
+                    <TextBlock Text="Approval monitoring" Style="{StaticResource SD.CardTitle}"/>
+                    <TextBlock Text="Optional. Adds two background hooks (PermissionRequest, PostToolUse) so sessions waiting for your approval show as Waiting. They run asynchronously, so Codex never waits for them, and StatusDock never answers a request. Codex requires you to review and trust the hooks before they run. Questions Codex asks you (structured input) can't be detected and stay In progress."
+                               Style="{StaticResource SD.Caption}" TextWrapping="Wrap" TextTrimming="None" Margin="0,6,0,0"/>
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button Content="Preview enable or repair" Command="{Binding SetCodexHooksCommand}" CommandParameter="enable"
+                                Style="{StaticResource SD.Button}" Margin="0,0,8,0"/>
+                        <Button Content="Preview removal" Command="{Binding SetCodexHooksCommand}" CommandParameter="remove" Style="{StaticResource SD.Button}"/>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding CodexHookMessage}" Style="{StaticResource SD.Caption}" TextWrapping="Wrap" TextTrimming="None" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

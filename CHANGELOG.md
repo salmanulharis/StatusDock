@@ -2,6 +2,30 @@
 
 All notable changes to StatusDock are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- OpenAI Codex usage: 5-hour and weekly quota, reset countdowns, model-specific limits, credits and reset credits. Read from Codex's own App Server over local stdio (no model requests, no credential access), refreshed every 3 minutes, after resets, on live updates and on demand.
+- Codex sessions in Projects, with a provider filter (All, Claude, Codex). A repository used with both tools appears once. Running subagents appear as background work.
+- Optional background Codex approval hooks (preview, backup, removal) so chats waiting for approval show as Waiting.
+- Codex on the taskbar strip, a popup card, a Codex usage page with diagnostics, and Settings switches.
+- Taskbar strip settings: a live preview and an on/off switch for each section.
+- Taskbar strip appearance: overall scale, text size, separate Claude and Codex icon sizes, attendance and running icon sizes, spacing, and Reset to defaults. Applied instantly; sizes are limited to the taskbar's height.
+- `--demo-scenario` (default, punched-out, busy, empty) for screenshots and UI checks; demos include invented Codex data.
+
+### Changed
+
+- **Redesigned taskbar strip**: `● 3:45 │ [Claude] 2% │ [Codex] 18% │ ▶ 3`. Worked time as `H:MM`; the Claude and Codex marks instead of text labels; one running count for Claude and Codex together; punched out is a steady amber **⚠ OUT** without a badge. Tighter spacing comes before dropping sections. Existing strip choices are migrated (the separate Claude 5-hour, Codex 5-hour and Codex session items are folded into the four sections; anything you had hidden stays hidden).
+- The bridge accepts hook input that starts with a UTF-8 byte order mark.
+- **Taskbar strip alignment.** Icons, values, the ⚠ warning, status dots and separators now share one optical centre, the same line the Windows tray icons use, at every text size, icon size and scale. Previously the Codex mark and ▶ sat 1 px low, the ⚠ up to 5 px low, and icon-to-value gaps ranged from 4 to 8 px. They are now an even 5 px at default spacing. The Settings preview uses the same rendering.
+
+### Fixed
+
+- **Settings kept saving while open.** Each save re-applied the unchanged theme, which rebuilt the page; the rebuilt checkboxes then scheduled another save. With Settings open this rewrote `settings.json` about twice a second, used up to half a CPU core and jumped the page back to the top. The theme is now applied only when it actually changes.
+
+See the [v0.2.0 notes and verification results](docs/releases/v0.2.0.md).
+
 ## [0.1.5] - 2026-12-02
 
 First public release. The source is now available under the MIT License.

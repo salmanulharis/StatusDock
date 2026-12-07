@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using StatusDock.Core.Codex;
 using StatusDock.Core.Hrm;
 using StatusDock.Core.Sessions;
 using StatusDock.Core.Settings;
@@ -16,6 +17,12 @@ public static class DemoData
     public const string HrmOrigin = "https://hrm.demo.invalid";
     public const string HrmHost = "hrm.demo.invalid";
     private const string DemoKey = "hrm_demo_notarealkey";
+
+    /// <summary>Demo scenarios for screenshots and UI checks (<c>--demo-scenario</c>).</summary>
+    public static readonly string[] Scenarios = ["default", "punched-out", "busy", "empty"];
+
+    /// <summary>default: on shift, moderate usage · punched-out · busy: high usage, many running · empty: no data, nothing running.</summary>
+    public static string Scenario { get; set; } = "default";
 
     public static ICredentialStore CreateCredentialStore()
     {
@@ -57,12 +64,24 @@ public static class DemoData
         s.UpdateFeed = null;
         s.ClaudeExecutableOverride = null;
         s.NotificationsEnabled = false;
+        s.CodexUsageEnabled = true;      // shown from invented data below; the demo never starts Codex
+        s.CodexSessionsEnabled = true;
         return s;
     }
 
     public static IReadOnlyList<AgentEntry> Sessions()
     {
         var t = DateTimeOffset.Now;
+        if (Scenario == "empty")
+            return [new("demo-0003", null, @"C:\Projects\billing-api", "interactive", t.AddHours(-5), "billing-api-refactor", "idle", null, null)];
+        if (Scenario == "busy")
+            return
+            [
+                new("demo-0001", null, @"C:\Projects\acme-storefront", "interactive", t.AddHours(-3), "acme-storefront-checkout", "busy", null, null),
+                new("demo-0005", null, @"C:\Projects\billing-api", "interactive", t.AddHours(-2), "billing-api-migrations", "busy", null, null),
+                new("demo-0006", null, @"C:\Projects\docs-site", "interactive", t.AddHours(-1), "docs-site-search", "busy", null, null),
+                new("demo-0002", null, @"C:\Projects\acme-storefront", "interactive", t.AddHours(-2), "acme-storefront-tests", "waiting", null, "permission to run npm test"),
+            ];
         return
         [
             new("demo-0001", null, @"C:\Projects\acme-storefront", "interactive", t.AddHours(-3), "acme-storefront-checkout", "busy", null, null),
@@ -76,11 +95,37 @@ public static class DemoData
     public static JsonObject RateLimits()
     {
         var now = DateTimeOffset.UtcNow;
+        if (Scenario == "empty") return new JsonObject();
+        var busy = Scenario == "busy";
         return new JsonObject
         {
-            ["five_hour"] = new JsonObject { ["used_percentage"] = 42, ["resets_at"] = now.AddMinutes(133).ToUnixTimeSeconds() },
-            ["seven_day"] = new JsonObject { ["used_percentage"] = 34, ["resets_at"] = now.AddDays(3).ToUnixTimeSeconds() },
+            ["five_hour"] = new JsonObject { ["used_percentage"] = busy ? 88 : 42, ["resets_at"] = now.AddMinutes(133).ToUnixTimeSeconds() },
+            ["seven_day"] = new JsonObject { ["used_percentage"] = busy ? 92 : 34, ["resets_at"] = now.AddDays(3).ToUnixTimeSeconds() },
         };
+    }
+
+    /// <summary>Codex quotas as the App Server would report them (null in the "empty" scenario).</summary>
+    public static CodexUsage? CodexUsage(DateTimeOffset now)
+    {
+        if (Scenario == "empty") return null;
+        var busy = Scenario == "busy";
+        return new CodexUsage(now,
+        [
+            new CodexQuota("codex", null, 300, busy ? 64 : 12, now.AddMinutes(171), now),
+            new CodexQuota("codex", null, 10080, busy ? 81 : 18, now.AddDays(4).AddHours(2), now),
+        ], "0", 2);
+    }
+
+    /// <summary>Open Codex chats: one running in the default scenario, two in "busy", none running in "empty".</summary>
+    public static IReadOnlyList<CodexSession> CodexSessions(DateTimeOffset now)
+    {
+        static ProjectIdentity P(string name) => new(@"c:\projects\" + name, name, @"C:\Projects\" + name, false);
+        var running = Scenario switch { "busy" => 2, "empty" => 0, _ => 1 };
+        var list = new List<CodexSession>();
+        if (running >= 1) list.Add(new("demo-cx-01", P("acme-storefront"), CodexActivity.Running, now.AddMinutes(-2), now, false));
+        if (running >= 2) list.Add(new("demo-cx-02", P("mobile-app"), CodexActivity.Running, now.AddMinutes(-6), now, false));
+        list.Add(new("demo-cx-03", P("billing-api"), CodexActivity.Responded, now.AddMinutes(-25), now.AddMinutes(-25), false));
+        return list;
     }
 
     // ------------------------------------------------------------------ HRM responses (company time +05:30)
@@ -93,6 +138,14 @@ public static class DemoData
         var local = now.ToOffset(Offset);
         var firstIn = local.AddMinutes(-(6 * 60 + 40));
         var activeIn = local.AddMinutes(-95);
+        if (Scenario == "punched-out") return PunchedOutResponse(path, local, firstIn, activeIn.AddMinutes(-30));
+        if (Scenario == "empty") return path switch
+        {
+            "me/status" => $$"""{"status":"OUT","lastPunchTime":"{{Iso(local.AddDays(-1).AddHours(-4))}}","coveredForWfh":false,"webPunchPrivileged":false}""",
+            "attendance" => "[]",
+            "attendance/punches" => "[]",
+            _ => throw new DemoIsolationException("Unknown demo HRM endpoint."),
+        };
         return path switch
         {
             "me/status" => $$"""{"status":"IN","lastPunchTime":"{{Iso(activeIn)}}","coveredForWfh":false,"webPunchPrivileged":false}""",
@@ -106,6 +159,14 @@ public static class DemoData
             _ => throw new DemoIsolationException("Unknown demo HRM endpoint."),
         };
     }
+
+    private static string PunchedOutResponse(string path, DateTimeOffset local, DateTimeOffset firstIn, DateTimeOffset lastOut) => path switch
+    {
+        "me/status" => $$"""{"status":"OUT","lastPunchTime":"{{Iso(lastOut)}}","coveredForWfh":false,"webPunchPrivileged":false}""",
+        "attendance" => $$"""[{"localDate":"{{local:yyyy-MM-dd}}","status":"PRESENT","workedMinutes":305,"liveWorkedMinutes":305,"lateMinutes":0,"earlyOutMinutes":0,"firstInAt":"{{Iso(firstIn)}}","lastOutAt":"{{Iso(lastOut)}}","activeInAt":null,"isOnShift":false}]""",
+        "attendance/punches" => $$"""[{"localDate":"{{local:yyyy-MM-dd}}","type":"IN","punchedAt":"{{Iso(firstIn)}}","source":"BIOMETRIC","voided":false},{"localDate":"{{local:yyyy-MM-dd}}","type":"OUT","punchedAt":"{{Iso(lastOut)}}","source":"BIOMETRIC","voided":false}]""",
+        _ => throw new DemoIsolationException("Unknown demo HRM endpoint."),
+    };
 }
 
 /// <summary>

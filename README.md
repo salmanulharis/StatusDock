@@ -6,15 +6,16 @@ StatusDock is a lightweight native Windows 11 taskbar companion. Your most impor
 
 ![Taskbar strip](docs/screenshots/00-taskbar-strip.png)
 
-The screenshot shows invented demo data (`StatusDock --demo`): on shift with 6 h 40 min worked, weekly Claude usage 34 %, two Claude Code sessions working and one waiting for you (⏸, amber). After you punch out, the attendance part becomes an amber **⚠ PUNCHED OUT** badge (**⚠ OUT** when space is short). Hover over the strip (or the tray icon) for a compact summary; click for the full dashboard.
+The screenshot shows invented demo data (`StatusDock --demo`): on shift with 6:40 worked, Claude weekly usage 34 %, Codex weekly usage 18 %, and 3 sessions running across Claude Code and Codex. After you punch out, the attendance part becomes an amber **⚠ OUT**. Hover over the strip (or the tray icon) for a compact summary; click for the full dashboard.
 
-It ships with three integrations:
+It ships with these integrations:
 
 | Integration | What you see | How StatusDock gets the data |
 |---|---|---|
 | **HRM attendance** | On/off shift, live worked hours, progress toward your daily target, expected finish time, first punch-in / latest punch-in / latest punch-out, punch history, recent days | The HRM public REST API (`/api/v1`), called **read-only** with a personal API key, using only the three personal endpoints (`/me/status`, `/attendance`, `/attendance/punches`) |
 | **Claude usage** | 5-hour and weekly subscription usage, reset countdowns, per-session model / context / estimated cost | Claude Code's local `/usage` report (no prompt, no tokens) and its status-line `rate_limits` data (see [how usage stays up to date](#how-claude-usage-stays-up-to-date)) |
 | **Claude Code projects** | Every Claude Code session grouped by project: Running, Busy, Waiting for you, Idle, Responded, Completed, Background, Interrupted, Disconnected, Unknown | Claude Code hooks for events, plus the documented `claude agents --json --all` session list |
+| **OpenAI Codex** | 5-hour and weekly quota, reset countdowns, model-specific limits, credits and reset credits; open Codex chats grouped by project with turn state and running subagents | The Codex App Server over local stdio (`account/rateLimits/read`, no prompt, no tokens), Codex's local session files (read-only, metadata only) and optional background approval hooks |
 
 StatusDock is built so more integrations can be added later (GitHub, cloud, system stats and so on). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -26,8 +27,8 @@ Download the latest ZIP from the repository's **Releases** page, extract it, and
 
 | ZIP | For |
 |---|---|
-| `StatusDock-v0.1.5-win-x64.zip` | Most Windows PCs (Intel or AMD) |
-| `StatusDock-v0.1.5-win-arm64.zip` | Windows on ARM |
+| `StatusDock-v0.2.0-win-x64.zip` | Most Windows PCs (Intel or AMD) |
+| `StatusDock-v0.2.0-win-arm64.zip` | Windows on ARM |
 
 | Program in the ZIP | Use it when |
 |---|---|
@@ -38,7 +39,7 @@ The ARM64 ZIP contains the same two programs with an `-arm64` suffix.
 
 Windows SmartScreen may warn that the publisher is unknown, because the builds are **not code-signed**. Choose **More info › Run anyway**. Each release includes `SHA256SUMS.txt` so you can check the download first.
 
-Supported systems: Windows 11, and Windows 10 1809 or later (x64 or ARM64). Version 0.1.5 is a pre-release: it has been tested on Windows 11 x64 only.
+Supported systems: Windows 11, and Windows 10 1809 or later (x64 or ARM64). Version 0.2.0 has been tested on Windows 11 x64. The ARM64 build has not yet been run on ARM hardware.
 
 ## First-time setup (about 2 minutes, all steps optional)
 
@@ -62,13 +63,29 @@ If you skip a step, the related widget says so. Every other part of StatusDock s
 
 ## Using it
 
+### Codex in Cursor
+
+In **Settings → OpenAI Codex**, turn on account usage and local session monitoring separately. Both are off by default. StatusDock uses the Codex executable bundled with the Cursor or VS Code extension, a `codex.exe` on PATH, or the running Codex desktop app.
+
+- **Usage** comes from Codex's own App Server, started privately over local stdio with your existing ChatGPT sign-in. It refreshes every 3 minutes and again just after a window resets. It also applies Codex's live rate-limit updates. **Codex usage → Refresh usage** requests a fresh read. No model request is ever made.
+- **Sessions:** an open Codex chat appears in **Projects** (filter: All, Claude, Codex) within about 2 seconds of its first message, with its turn state: *In progress*, *Responded*, *Interrupted* or *Idle*. A project used with both Claude Code and Codex appears once. Running subagents are shown as background work. Finished ones disappear after 2 minutes.
+- **Waiting for approval (optional):** **Codex usage → Preview enable or repair** adds two background hooks to `~/.codex/hooks.json` after showing a preview and backing up the file. Then review and trust them in Codex (`/hooks`). The hooks run asynchronously, so Codex never waits for them, and they never answer a request. Without them, a turn waiting for your approval shows as *In progress*. Questions Codex asks you (structured input) can't be detected.
+- **Taskbar:** Codex weekly usage appears with the Codex mark, and running Codex chats count towards the strip's running total.
+
 ### Taskbar strip
 
 - **Where:** in the free taskbar space just left of the system tray. It reads the taskbar's own layout, so it never covers app buttons, the tray or the clock.
 - **Interacting:** hover over it to open the summary popup; move away to close it; click to keep the popup open. Right-click shows the StatusDock menu, including *Hide taskbar strip*.
-- **Items:** attendance (dot + worked today), Claude **weekly** usage as a bare percentage (`34%`), and Claude Code sessions working (▷) and waiting for you (⏸, amber). *Settings › Taskbar strip › Claude usage on the strip* switches between Weekly (7d), 5-hour (5h), Both or None; the popup and dashboard always show both windows with reset times. Choose items, order, and *Compact* or *Expanded* (a label above each value) there too.
-- **Punched out:** when HRM reports you OUT after a punch today, the attendance section is replaced by a steady amber **⚠ PUNCHED OUT** badge (**⚠ OUT** in the narrow layout). It is the last thing dropped when space runs out and it doesn't flash. Missing data and days without punches stay neutral (●  —). Worked hours and punch details remain in the popup and dashboard.
-- **When space is short** it shrinks step by step: narrow layout, then fewer items (unavailable items first, then the last in your order). It hides only when not even one item fits, while a full-screen app is active, while an auto-hide taskbar is hidden, or with a vertical taskbar. *Settings › Taskbar strip* tells you why.
+- **Sections**, in this order: `● 3:45 │ [Claude] 2% │ [Codex] 18% │ ▶ 3`
+  - **Attendance:** green dot and time worked today (`H:MM`).
+  - **Claude weekly usage:** the Claude mark and the weekly percentage.
+  - **Codex weekly usage:** the Codex mark (in the taskbar's text colour) and the weekly percentage. Shown when Codex usage monitoring is on.
+  - **Running:** Claude Code and Codex sessions running right now, together (green ▶; grey ▶ `0` when none). Waiting and idle sessions aren't counted here; the popup and Projects show them.
+  - Percentages turn amber from 75 % and red from 90 %. Stale values are dimmed, and missing data shows as a dimmed `—`. The 5-hour windows, reset times and waiting sessions are in the popup and dashboard.
+- **Settings › Taskbar strip** has a live preview and an on/off switch per section. Changes apply at once and are kept across restarts and updates. Hiding a section only changes the strip: monitoring, the popup and the dashboard keep working, and the running count still includes both providers. With every section off the strip hides; the tray icon keeps working. *Compact* or *Expanded* (a label above each value) and the order can be changed there too.
+- **Appearance** (*Settings › Taskbar strip › Appearance*): overall scale (75–150 %), text size, Claude and Codex icon sizes (each on its own), attendance dot and running-icon sizes, and Compact / Normal / Spacious spacing. Each slider shows its value, and changes appear at once on the taskbar and in the preview. Sizes too big for your taskbar are reduced to fit its height. *Reset to defaults* resets only the appearance; section switches and order are kept.
+- **Punched out:** when HRM reports you OUT after a punch today, the attendance section is replaced by a steady amber **⚠ OUT** (no badge, no flashing). It is the last thing dropped when space runs out. Missing data and days without punches stay neutral (● —). Worked hours and punch details remain in the popup and dashboard.
+- **When space is short** it shrinks step by step: tighter spacing, then fewer sections (unavailable ones first, then an idle running count, then the last in your order). It hides only when not even one item fits, while a full-screen app is active, while an auto-hide taskbar is hidden, or with a vertical taskbar. *Settings › Taskbar strip* tells you why.
 - Windows 11 hides new tray icons behind **^**. A one-time hint explains how to drag StatusDock's icon onto the taskbar; StatusDock never changes your taskbar settings.
 
 ### Tray icon, popup and dashboard
@@ -127,7 +144,7 @@ Everything is set in the dashboard; there are no configuration files to edit.
 | **Connections** | Enable, repair or remove the Claude Code integration; connect or disconnect HRM (address and API key) |
 | **Settings › General** | Launch at sign-in, notifications, theme |
 | **Settings › Taskbar & popup** | Hover delay and popup behaviour |
-| **Settings › Taskbar strip** | Show or hide the strip, Compact or Expanded, which items and in what order, which Claude usage window to show |
+| **Settings › Taskbar strip** | Show or hide the strip, live preview, Compact or Expanded, appearance (scale, text and icon sizes, spacing), which sections and in what order |
 | **Settings › Attendance (HRM)** | Daily target hours, sync interval, attendance notifications |
 | **Settings › Claude usage, Claude Code projects** | Usage alerts and session display options |
 | **Settings › About & updates** | Version and update feed (installed copy only) |
@@ -139,7 +156,7 @@ Command-line switches:
 | `--popup` | Toggle the summary popup (bind it to a keyboard shortcut) |
 | `--background` | Start without opening the dashboard |
 | `--demo` | Start an isolated demo with invented data (see [Demo mode](#demo-mode)) |
-| `--cleanup-integrations` | Remove StatusDock's Claude Code hooks and status line, then exit |
+| `--cleanup-integrations` | Remove StatusDock's Claude Code hooks and status line and its optional Codex hooks, then exit |
 
 ## Troubleshooting
 
@@ -156,7 +173,8 @@ Command-line switches:
 
 ## Privacy and security
 
-- **No server.** StatusDock has no backend and sends nothing to anyone. The only network traffic is HTTPS requests to *your* HRM server.
+- **No StatusDock backend.** The only network traffic StatusDock causes is HTTPS to *your* HRM server and, when Codex usage is enabled, the quota read that Codex's own App Server performs with its own sign-in.
+- **No Codex credentials.** StatusDock never reads Codex login tokens and never starts, resumes or interrupts a Codex thread. It reads Codex's local session files read-only and keeps only lifecycle metadata: thread id, folder, turn start and end, and timestamps. Message text, code and tool output are skipped. The optional Codex hooks pass only the session id, event name, turn id, tool id and tool *name*.
 - **Claude Code data stays minimal.** Hooks pass only metadata to StatusDock: session id, event type, folder, tool *name*, timestamps and usage numbers. Prompts, code, tool inputs and outputs, and Claude's replies are dropped inside the bridge before anything is sent. Data travels over a named pipe that only your Windows user account can open.
 - **No Claude credentials.** StatusDock never reads Claude login tokens or calls private Anthropic endpoints. When Claude Code doesn't report a value, StatusDock shows it as unavailable and never estimates it.
 - **Local storage:**
@@ -180,8 +198,10 @@ Command-line switches:
 - uses a fresh temporary folder (deleted on exit), never `%LOCALAPPDATA%\StatusDock.Data`;
 - never reads Windows Credential Manager, and holds only a dummy key in memory;
 - makes no network requests: HRM data comes from a built-in handler for `hrm.demo.invalid`, and any other address is refused;
-- never starts Claude Code, listens for hooks, or reads or changes `~/.claude/settings.json`;
+- never starts Claude Code or Codex, listens for their hooks, or opens their real settings;
 - never touches autostart or updates, and shows **Demo data (isolated)** in the popup and dashboard.
+
+`--demo-scenario default|punched-out|busy|empty` picks the invented situation: on shift with moderate usage, punched out, high usage with several sessions running, or no data and nothing running. Codex values in a demo are invented too.
 
 If the demo can't be set up, for example because `--demo-dir` points at the real data folder, it stops with a message. It never falls back to your real data.
 
@@ -222,4 +242,4 @@ Issues and pull requests are welcome. Run `dotnet test tests/StatusDock.Core.Tes
 
 StatusDock is released under the [MIT License](LICENSE).
 
-StatusDock is an independent project. It is not affiliated with or endorsed by Anthropic; Claude and Claude Code are Anthropic's products.
+StatusDock is an independent project. It is not affiliated with or endorsed by Anthropic or OpenAI. Claude and Claude Code are Anthropic's products, and Codex is OpenAI's; their marks, shown on the taskbar strip to identify each value, belong to their owners.

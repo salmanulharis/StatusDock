@@ -17,7 +17,7 @@ public sealed record TaskbarSnapshot(
     bool AutoHide,
     bool FullScreenAppActive);
 
-public enum StripHiddenReason { None, Disabled, NoTaskbar, VerticalTaskbar, FullScreen, TaskbarHidden, LayoutUnknown, NotEnoughSpace }
+public enum StripHiddenReason { None, Disabled, NoTaskbar, VerticalTaskbar, FullScreen, TaskbarHidden, LayoutUnknown, NotEnoughSpace, NoSections }
 
 /// <summary>Where the strip window goes (physical px). The window spans the free gap; content is right-aligned in it.</summary>
 public sealed record StripPlacement(bool Visible, StripHiddenReason Reason, int X, int Y, int Width, int Height);
@@ -65,7 +65,8 @@ public static class StripLayout
         StripHiddenReason.FullScreen => "Hidden while a full-screen app is active.",
         StripHiddenReason.TaskbarHidden => "Hidden while the auto-hide taskbar is hidden.",
         StripHiddenReason.LayoutUnknown => "Waiting to measure the taskbar layout…",
-        StripHiddenReason.NotEnoughSpace => "Hidden: not enough free space on the taskbar (close some apps or choose fewer items).",
+        StripHiddenReason.NotEnoughSpace => "Hidden: not enough free space on the taskbar (close some apps or turn off a section).",
+        StripHiddenReason.NoSections => "Hidden: every section is turned off (Settings → Taskbar strip).",
         _ => "",
     };
 

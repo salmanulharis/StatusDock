@@ -138,6 +138,8 @@ public static class TimeFormat
     }
 
     public static string Minutes(int minutes) => $"{minutes / 60}h {Math.Abs(minutes % 60):D2}m";
+    /// <summary>Clock-style duration for the taskbar: 5 → "0:05", 225 → "3:45", 615 → "10:15".</summary>
+    public static string Clock(int minutes) => minutes < 0 ? "0:00" : $"{minutes / 60}:{minutes % 60:D2}";
 
     public static string Ago(DateTimeOffset at, DateTimeOffset now)
     {

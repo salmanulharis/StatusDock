@@ -50,6 +50,8 @@ public sealed record ActivityItem(
 public sealed class SessionInfo
 {
     public required string SessionId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Provider { get; init; } = "Claude";
     public string? Name { get; set; }
     public string ProjectKey { get; set; } = "";
     public string ProjectDir { get; set; } = "";

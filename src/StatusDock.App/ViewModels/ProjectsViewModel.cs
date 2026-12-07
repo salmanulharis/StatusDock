@@ -5,6 +5,8 @@ using System.Windows.Data;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using StatusDock.App.Services;
+using StatusDock.Core.Codex;
 using StatusDock.Core.Common;
 using StatusDock.Core.Providers;
 using StatusDock.Core.Sessions;
@@ -51,8 +53,11 @@ public sealed partial class SessionViewModel : ObservableObject
                           && now - s.StateSince > TimeSpan.FromMinutes(respondedAsIdleMinutes);
         // "busy" from the session list alone proves a turn is in progress, not that Claude is actively working:
         // a permission prompt also counts as busy there. Say only what the evidence supports.
-        var busyOnly = s.State == SessionState.Running && s.Basis == StateBasis.Reconciled && s.HookEvents == 0;
+        var codex = s.Provider == "Codex";
+        if (codex) Title = $"Codex · {Title}";
+        var busyOnly = !codex && s.State == SessionState.Running && s.Basis == StateBasis.Reconciled && s.HookEvents == 0;
         StateText = displayIdle ? $"Idle · {StateLabel(s.State).ToLowerInvariant()} {TimeFormat.Ago(s.StateSince, now)}"
+                  : codex && s.State == SessionState.Running ? "In progress"
                   : busyOnly ? "Busy"
                   : StateLabel(s.State);
         StateBrush = displayIdle ? Palette.Idle : Palette.For(s.State);
@@ -74,6 +79,7 @@ public sealed partial class SessionViewModel : ObservableObject
         };
         (BasisText, BasisTooltip) = s.Basis switch
         {
+            _ when codex => ("", "Local Codex writer and turn metadata."),
             StateBasis.Inferred => ("~", "Inferred from other signals — not confirmed by an explicit event."),
             StateBasis.Restored => ("?", "Restored after StatusDock restarted — awaiting confirmation."),
             _ when busyOnly => ("", BusyTooltip),
@@ -104,7 +110,7 @@ public sealed partial class SessionViewModel : ObservableObject
         var since = TimeFormat.Elapsed(now - s.StateSince);
         LastActivity = !s.IsLive ? $"ended {TimeFormat.Ago(s.EndedAt ?? s.StateSince, now)}"
                      : s.State == SessionState.Waiting ? $"waiting {since}"
-                     : s.State == SessionState.Running ? (busyOnly ? $"busy {since}" : $"working {since}")
+                     : s.State == SessionState.Running ? (codex ? $"in progress {since}" : busyOnly ? $"busy {since}" : $"working {since}")
                      : $"last active {TimeFormat.Ago(s.LastActivityAt, now)}";
         LastActivityTooltip = $"{StateText} since {s.StateSince.ToLocalTime():HH:mm:ss}. " +
                               $"Last Claude activity {TimeFormat.Ago(s.LastActivityAt, now)} ({s.LastActivityAt.ToLocalTime():HH:mm:ss}).";
@@ -142,6 +148,7 @@ public sealed partial class ProjectViewModel : ObservableObject
     [ObservableProperty] private string _name = "";
     [ObservableProperty] private string _path = "";
     [ObservableProperty] private string _summary = "";
+    [ObservableProperty] private string _providers = "";
     [ObservableProperty] private Brush _stateBrush = Palette.Unknown;
     [ObservableProperty] private string _lastActivity = "";
     [ObservableProperty] private bool _isExpanded;
@@ -158,6 +165,7 @@ public sealed partial class ProjectViewModel : ObservableObject
     {
         Name = p.Name;
         Path = p.Path;
+        Providers = string.Join(" · ", p.Sessions.Select(s => s.Provider).Distinct());
         LastActivityAt = p.LastActivityAt;
         LastActivity = p.Sessions.Any(s => s.IsLive && s.State is SessionState.Running or SessionState.Waiting)
             ? "active now" : $"last active {TimeFormat.Ago(p.LastActivityAt, now)}";
@@ -214,10 +222,25 @@ public sealed partial class ProjectsViewModel : ObservableObject
     public ObservableCollection<SessionViewModel> Attention { get; } = [];
     public string[] StateFilters { get; } = ["All", "Active", "Running", "Waiting", "Background", "Responded", "Completed", "Idle", "Interrupted", "Unknown", "Disconnected"];
     public string[] SortOptions { get; } = ["Most recent", "Needs attention", "Name"];
+    public string[] Providers { get; } = ["All", "Claude", "Codex"];
 
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _stateFilter = "All";
     [ObservableProperty] private string _sort = "Most recent";
+    [ObservableProperty] private string _providerFilter = "All";
+    [ObservableProperty] private int _visibleActiveProjects;
+    [ObservableProperty] private SessionCounts _visibleCounts = SessionCounts.From([], DateTimeOffset.Now, 10);
+    [ObservableProperty] private bool _showClaudeActivity = true;
+    [ObservableProperty] private string _visibleRunningLabel = "running";
+    [ObservableProperty] private string _visibleRunningTooltip = "";
+    [ObservableProperty] private string _emptyTitle = "No Claude Code or Codex sessions yet";
+    [ObservableProperty] private string _emptyText = "";
+    [ObservableProperty] private string _visibleBackgroundLabel = "background";
+    [ObservableProperty] private string _visibleSourceText = "";
+    private ProjectInfo[] _claudeProjects = [];
+    private ProjectInfo[] _codexProjects = [];
+    private DateTimeOffset _projectTime;
+    private int _respondedAsIdle;
     [ObservableProperty] private int _activeProjects;
     [ObservableProperty] private int _running;
     [ObservableProperty] private int _waiting;
@@ -244,19 +267,46 @@ public sealed partial class ProjectsViewModel : ObservableObject
     partial void OnSearchChanged(string value) => View.Refresh();
     partial void OnStateFilterChanged(string value) => View.Refresh();
     partial void OnSortChanged(string value) => View.Refresh();
+    partial void OnProviderFilterChanged(string value) => UpdateProjectCards();
 
-    public void Update(SessionTracker t, DateTimeOffset now, int respondedAsIdle, string sourceText, ProviderHealth health, bool hooksActive)
+    public void Update(SessionTracker t, DateTimeOffset now, int respondedAsIdle, string sourceText, ProviderHealth health,
+        bool hooksActive, IReadOnlyList<CodexSession> codex)
     {
         var projects = t.Projects;
-        var keys = projects.Select(p => p.Key).ToHashSet();
-        foreach (var gone in _all.Where(p => !keys.Contains(p.Key)).ToList()) _all.Remove(gone);
-        foreach (var p in projects)
+        _claudeProjects = [.. projects];
+        _codexProjects = codex.GroupBy(s => s.Project.Key, StringComparer.OrdinalIgnoreCase).Select(group =>
         {
-            var vm = _all.FirstOrDefault(x => x.Key == p.Key);
-            if (vm is null) { vm = new ProjectViewModel(p.Key, _open) { IsExpanded = p.NeedsAttention }; _all.Add(vm); }
-            vm.Update(p, now, respondedAsIdle);
-        }
-        View.Refresh();
+            var identity = group.First().Project;
+            var project = new ProjectInfo { Key = identity.Key, Name = identity.Name, Path = identity.Path };
+            foreach (var session in group)
+                project.Sessions.Add(new SessionInfo
+                {
+                    SessionId = "codex-" + session.Id,
+                    Provider = "Codex",
+                    Name = $"{(session.IsSubagent ? "Subagent" : "Session")} {session.Id[..8]}",
+                    ProjectKey = project.Key,
+                    ProjectName = project.Name,
+                    ProjectDir = project.Path,
+                    IsWorktree = session.Project.IsWorktree,
+                    Kind = session.IsSubagent && session.State is CodexActivity.Running or CodexActivity.Waiting ? "subagent" : null,
+                    State = session.State switch
+                    {
+                        CodexActivity.Running => SessionState.Running,
+                        CodexActivity.Waiting => SessionState.Waiting,
+                        CodexActivity.Responded => SessionState.Responded,
+                        CodexActivity.Idle => SessionState.Idle,
+                        CodexActivity.Interrupted => SessionState.Interrupted,
+                        _ => SessionState.Unknown,
+                    },
+                    StateSince = session.StateAt,
+                    LastActivityAt = session.LastActivity,
+                    Basis = StateBasis.Reconciled,
+                });
+            return project;
+        }).ToArray();
+        _projectTime = now;
+        _respondedAsIdle = respondedAsIdle;
+        UpdateProjectCards();
 
         var sessions = t.Sessions;
         var c = Counts = SessionCounts.From(sessions, now, respondedAsIdle);
@@ -288,6 +338,7 @@ public sealed partial class ProjectsViewModel : ObservableObject
             : "Activity appears here once the Claude Code integration is enabled (Connections). Without it StatusDock only sees which sessions are busy or idle, so there are no events to list.";
         IsEmpty = projects.Count == 0;
         SourceText = sourceText;
+        UpdateVisibleLabels();
         Health = health;
 
         var attention = sessions.Where(s => s.IsLive)
@@ -318,6 +369,73 @@ public sealed partial class ProjectsViewModel : ObservableObject
                 ActivityKind.SessionStarted => Palette.Running,
                 _ => Palette.Disconnected,
             })).ToList());
+    }
+
+    private void UpdateProjectCards()
+    {
+        IEnumerable<ProjectInfo> source = ProviderFilter switch
+        {
+            "Claude" => _claudeProjects,
+            "Codex" => _codexProjects,
+            _ => _claudeProjects.Concat(_codexProjects),
+        };
+        var projects = source.GroupBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(group =>
+            {
+                var first = group.First();
+                var project = new ProjectInfo { Key = first.Key, Name = first.Name, Path = first.Path };
+                project.Sessions.AddRange(group.SelectMany(p => p.Sessions));
+                return project;
+            }).ToList();
+        var keys = projects.Select(p => p.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var gone in _all.Where(p => !keys.Contains(p.Key)).ToList()) _all.Remove(gone);
+        foreach (var project in projects)
+        {
+            var vm = _all.FirstOrDefault(x => x.Key.Equals(project.Key, StringComparison.OrdinalIgnoreCase));
+            if (vm is null)
+            {
+                vm = new ProjectViewModel(project.Key, _open) { IsExpanded = project.NeedsAttention };
+                _all.Add(vm);
+            }
+            vm.Update(project, _projectTime, _respondedAsIdle);
+        }
+        VisibleActiveProjects = projects.Count(p => p.LiveSessions > 0);
+        VisibleCounts = SessionCounts.From(projects.SelectMany(p => p.Sessions), _projectTime, _respondedAsIdle);
+        var activeCodexSubagents = projects.SelectMany(p => p.Sessions)
+            .Where(s => s.Provider == "Codex" && s.IsBackgroundSession).ToList();
+        VisibleCounts = VisibleCounts with
+        {
+            Running = VisibleCounts.Running - activeCodexSubagents.Count(s => s.State == SessionState.Running),
+            Waiting = VisibleCounts.Waiting - activeCodexSubagents.Count(s => s.State == SessionState.Waiting),
+        };
+        ShowClaudeActivity = ProviderFilter != "Codex";
+        UpdateVisibleLabels();
+        View.Refresh();
+    }
+
+    private void UpdateVisibleLabels()
+    {
+        // Claude alone keeps its evidence-based wording; Codex turn state comes from local files ("in progress").
+        VisibleRunningLabel = ProviderFilter == "Claude" ? RunningLabel : _codexProjects.Length == 0 && ProviderFilter == "All" ? RunningLabel : "in progress";
+        VisibleBackgroundLabel = ProviderFilter == "Codex" ? "background" : BackgroundLabel;
+        const string codexSource = "Codex: open chats from local writer locks and turn metadata, checked every 2 s.";
+        VisibleSourceText = ProviderFilter switch
+        {
+            "Claude" => SourceText,
+            "Codex" => codexSource + " Waiting for approval needs the optional Codex hooks (Codex usage page).",
+            _ => _codexProjects.Length > 0 ? SourceText + " " + codexSource : SourceText,
+        };
+        VisibleRunningTooltip = ProviderFilter == "Codex" ? "Codex turns in progress, from local turn metadata."
+            : VisibleRunningLabel == "in progress" ? RunningTooltip + " Codex: turns in progress, from local turn metadata." : RunningTooltip;
+        (EmptyTitle, EmptyText) = ProviderFilter switch
+        {
+            "Claude" => ("No Claude Code sessions yet",
+                "Start Claude Code in Cursor (extension or terminal) and its sessions appear here automatically. Only local metadata is used — never prompts, code or terminal output."),
+            "Codex" => ("No open Codex sessions",
+                "Enable local Codex session monitoring in Settings, then open a Codex chat in Cursor, VS Code, the CLI or the Codex app. A new chat appears after its first message. Only local metadata is used."),
+            _ => ("No Claude Code or Codex sessions yet",
+                "Start Claude Code or Codex in Cursor (extension or terminal) and its sessions appear here automatically. Only local metadata is used — never prompts, code or terminal output."),
+        };
     }
 
     private bool Filter(object o)

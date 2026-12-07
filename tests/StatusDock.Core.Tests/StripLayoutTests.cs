@@ -86,56 +86,56 @@ public class StripLayoutTests
     }
 
     [Fact]
-    public void New_settings_show_weekly_usage_on_the_strip_by_default()
+    public void New_settings_show_the_four_sections_in_order()
     {
         var s = new AppSettings().Normalize();
-        Assert.Equal(StripUsage.Weekly, s.TaskbarStripUsage);
-        Assert.Equal(["hrm", "claude-week", "sessions"], s.TaskbarStripItems.Where(i => i.Visible).Select(i => i.Id));
+        Assert.Equal(["hrm", "claude-week", "codex-week", "sessions"], s.TaskbarStripItems.Where(i => i.Visible).Select(i => i.Id));
         Assert.False(s.Migrated);
     }
 
+    private static AppSettings Load(string json) =>
+        System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json, Common.JsonDefaults.Options)!.Normalize();
+
     [Fact]
-    public void Existing_configuration_showing_5_hour_is_migrated_once_to_weekly_in_the_same_position()
+    public void Older_strip_settings_migrate_once_to_four_sections_keeping_choices()
     {
-        const string v1 = """
+        // v1 user who showed only the 5-hour window, with expanded layout.
+        var s = Load("""
         { "schemaVersion": 1, "taskbarStripMode": "Expanded", "hoverDelayMs": 420,
           "taskbarStripItems": [ {"id":"hrm","visible":true}, {"id":"claude-5h","visible":true},
                                  {"id":"sessions","visible":true}, {"id":"claude-week","visible":false} ] }
-        """;
-        var s = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(v1, Common.JsonDefaults.Options)!.Normalize();
+        """);
         Assert.True(s.Migrated);
         Assert.Equal(AppSettings.CurrentSchema, s.SchemaVersion);
-        Assert.Equal(["hrm", "claude-week", "sessions"], s.TaskbarStripItems.Where(i => i.Visible).Select(i => i.Id));
+        Assert.Equal(["hrm", "claude-week", "codex-week", "sessions"], s.TaskbarStripItems.Select(i => i.Id));
+        Assert.All(s.TaskbarStripItems, i => Assert.True(i.Visible));
         Assert.Equal(StripMode.Expanded, s.TaskbarStripMode);   // other settings untouched
         Assert.Equal(420, s.HoverDelayMs);
 
-        // Saved and reloaded: no second migration, and a later user choice of 5-hour sticks.
-        s.TaskbarStripUsage = StripUsage.FiveHour;
-        var again = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(
-            System.Text.Json.JsonSerializer.Serialize(s, Common.JsonDefaults.Options), Common.JsonDefaults.Options)!.Normalize();
+        // Saved and reloaded: no second migration, and a hidden section stays hidden.
+        s.TaskbarStripItems.Single(i => i.Id == "codex-week").Visible = false;
+        var again = Load(System.Text.Json.JsonSerializer.Serialize(s, Common.JsonDefaults.Options));
         Assert.False(again.Migrated);
-        Assert.Equal(StripUsage.FiveHour, again.TaskbarStripUsage);
-        Assert.Equal(["hrm", "claude-5h", "sessions"], again.TaskbarStripItems.Where(i => i.Visible).Select(i => i.Id));
+        Assert.Equal(["hrm", "claude-week", "sessions"], again.TaskbarStripItems.Where(i => i.Visible).Select(i => i.Id));
     }
 
     [Fact]
-    public void Usage_choice_both_and_none_and_back()
+    public void A_user_who_hid_claude_usage_or_attendance_keeps_it_hidden()
     {
-        var s = new AppSettings().Normalize();
-        s.TaskbarStripUsage = StripUsage.Both;
-        Assert.Equal(StripUsage.Both, s.TaskbarStripUsage);
-        s.TaskbarStripUsage = StripUsage.None;
-        Assert.Equal(StripUsage.None, s.TaskbarStripUsage);
-        s.TaskbarStripUsage = StripUsage.Weekly;
-        Assert.Equal(StripUsage.Weekly, s.TaskbarStripUsage);
+        var s = Load("""
+        { "schemaVersion": 2,
+          "taskbarStripItems": [ {"id":"hrm","visible":false}, {"id":"claude-week","visible":false},
+                                 {"id":"sessions","visible":true}, {"id":"claude-5h","visible":false} ] }
+        """);
+        Assert.Equal(["codex-week", "sessions"], s.TaskbarStripItems.Where(i => i.Visible).Select(i => i.Id));
     }
 
-    [Fact]
-    public void A_user_who_already_chose_both_or_weekly_is_not_changed_by_the_migration()
-    {
-        var s = new AppSettings { SchemaVersion = 1 };
-        s.TaskbarStripUsage = StripUsage.Both;
-        s.Normalize();
-        Assert.Equal(StripUsage.Both, s.TaskbarStripUsage);
-    }
+    [Theory]
+    [InlineData(5, "0:05")]
+    [InlineData(225, "3:45")]
+    [InlineData(510, "8:30")]
+    [InlineData(615, "10:15")]
+    [InlineData(-3, "0:00")]
+    public void Worked_time_on_the_strip_uses_clock_format(int minutes, string expected) =>
+        Assert.Equal(expected, Common.TimeFormat.Clock(minutes));
 }

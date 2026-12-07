@@ -66,6 +66,8 @@ public partial class TaskbarStripWindow : Window
         StripContent.MouseRightButtonUp += (_, e) => { _hoverTimer.Stop(); RightClicked?.Invoke(); e.Handled = true; };
         SizeChanged += (_, _) => { if (IsVisible) UpdatePlacement(); };
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        // Appearance changes (Settings sliders) re-measure at once instead of on the next 1 s tick.
+        vm.Strip.LookChanged += () => Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { if (_tick.IsEnabled) UpdatePlacement(); });
         ApplyTaskbarTheme();
     }
 
@@ -116,6 +118,8 @@ public partial class TaskbarStripWindow : Window
     private void UpdatePlacement()
     {
         if (!_enabled()) { HideStrip(StripHiddenReason.Disabled); return; }
+        // Every section turned off: no strip (the tray icon, popup and dashboard keep working).
+        if (_vm.Strip.Items.Count == 0) { HideStrip(StripHiddenReason.NoSections); return; }
 
         if (DateTime.UtcNow - _lastMeasure > MeasureEvery)
         {
@@ -129,7 +133,9 @@ public partial class TaskbarStripWindow : Window
         var scale = snap?.Scale ?? 1.0;
         // Free gap first (content width 1 px = "anything"), then shrink the content until it fits that gap.
         var p = StripLayout.Compute(snap, true, 1);
-        var (fit, contentPx) = p.Visible ? FitInto(p.Width, scale) : (_vm.Strip.Fit, 0);
+        // Sizes are DIPs; the taskbar height is physical pixels at the taskbar's scale (no double scaling).
+        if (p.Visible) _vm.Strip.SetMaxHeight(p.Height / scale - 2 * ContentInset);
+        var (fit, contentPx) = p.Visible ? FitInto(p.Width, p.Height, scale) : (_vm.Strip.Fit, 0);
         if (p.Visible && fit is null) p = StripLayout.Compute(snap, true, int.MaxValue); // even one item doesn't fit
 
         var logKey = $"{p.Reason}|{fit}";
@@ -137,7 +143,7 @@ public partial class TaskbarStripWindow : Window
         {
             _loggedKey = logKey;
             Log?.Invoke($"Taskbar strip: {p.Reason} {fit} (bar {snap?.Taskbar}, trayLeft {snap?.TrayLeft}, contentRight {snap?.ContentRight}, " +
-                        $"scale {scale:0.##}, gap {p.Width}px, content {contentPx}px, placed {p.X},{p.Y})");
+                        $"scale {scale:0.##}, gap {p.Width}px, content {contentPx}px, placed {p.X},{p.Y}, look {_vm.Strip.Look.Describe()})");
         }
 
         if (!p.Visible) { HideStrip(p.Reason); return; }
@@ -145,7 +151,7 @@ public partial class TaskbarStripWindow : Window
         Reason = StripHiddenReason.None;
         var f = fit!.Value;
         _vm.Strip.StatusText = f.Shown < _vm.Strip.Items.Count
-            ? $"Shown next to the system tray ({f.Shown} of {_vm.Strip.Items.Count} items fit the free space; the rest return when there is room)."
+            ? $"Shown next to the system tray ({f.Shown} of {_vm.Strip.Items.Count} sections fit the free space; the rest return when there is room)."
             : StripLayout.Describe(Reason) + (f.Tight ? " (narrow layout to fit the free space)" : "");
         if (!IsVisible) Show();
         // Window spans the gap; WPF content is right-aligned, so the stats hug the tray. Position through WPF (in DIPs
@@ -167,9 +173,12 @@ public partial class TaskbarStripWindow : Window
     /// Pick the roomiest layout whose content fits <paramref name="availablePx"/>. Re-evaluated only when the gap, the
     /// content or the chosen layout changes (or every 10 s), so a steady strip causes no layout churn.
     /// </summary>
-    private (StripFit? fit, int px) FitInto(int availablePx, double scale)
+    /// <summary>Vertical margin of the content inside the taskbar (StripContent Margin="0,4").</summary>
+    private const double ContentInset = 4;
+
+    private (StripFit? fit, int px) FitInto(int availablePx, int heightPx, double scale)
     {
-        var signature = $"{availablePx}|{_vm.Strip.Summary}|{_vm.Strip.PreferExpanded}|{_vm.Strip.Items.Count}";
+        var signature = $"{availablePx}|{heightPx}|{_vm.Strip.Summary}|{_vm.Strip.PreferExpanded}|{_vm.Strip.Items.Count}|{_vm.Strip.LookVersion}";
         if (signature == _fitSignature && DateTime.UtcNow - _fitAt < TimeSpan.FromSeconds(10) && _lastFit is { } keep)
             return (keep, _lastFitPx);
 
@@ -181,7 +190,9 @@ public partial class TaskbarStripWindow : Window
             StripContent.UpdateLayout();
             StripContent.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             px = (int)Math.Ceiling(StripContent.DesiredSize.Width * scale);
-            if (px <= availablePx) { chosen = level; break; }
+            // Compact sizes are already clamped to the taskbar height; the two-line expanded layout may be too tall.
+            var tooTall = level.Expanded && StripContent.DesiredSize.Height * scale > heightPx + 0.5; // DesiredSize includes the margin
+            if (px <= availablePx && !tooTall) { chosen = level; break; }
         }
         _fitSignature = signature;
         _fitAt = DateTime.UtcNow;

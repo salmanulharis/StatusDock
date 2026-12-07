@@ -33,6 +33,11 @@ internal static class Program
             switch (mode)
             {
                 case "hook": RunHook(raw); break;
+                case "codex-hook":
+                    if (JsonNode.Parse(raw) is JsonObject codex)
+                        Send(BridgeProtocol.Envelope(BridgeProtocol.KindCodexHook,
+                            BridgeProtocol.FilterCodexHook(codex), null, null));
+                    break;
                 case "statusline": RunStatusLine(raw, chain); break;
                 case "--version": Console.Out.Write("statusdock-bridge " + typeof(Program).Assembly.GetName().Version); break;
             }
@@ -202,7 +207,8 @@ internal static class Program
             ms.Write(buf, 0, n);
             if (ms.Length > MaxStdinBytes) break;
         }
-        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        // Some Windows hosts prefix stdin with a UTF-8 byte order mark; JSON parsing rejects it.
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length).TrimStart('\uFEFF');
     }
 
     /// <summary>Walk up the parent chain to the owning claude process (for liveness tracking).</summary>

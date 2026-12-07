@@ -16,6 +16,15 @@ public static class BridgeProtocol
     public const int Version = 1;
     public const string KindHook = "hook";
     public const string KindStatusLine = "statusline";
+    public const string KindCodexHook = "codex-hook";
+
+    public static JsonObject FilterCodexHook(JsonObject payload)
+    {
+        var result = new JsonObject();
+        foreach (var field in new[] { "session_id", "hook_event_name", "turn_id", "tool_use_id", "tool_name" })
+            CopyScalar(payload, result, field, 128);
+        return result;
+    }
 
     /// <summary>Per-user pipe name. The pipe is additionally created with CurrentUserOnly.</summary>
     public static string PipeName(string userSid)

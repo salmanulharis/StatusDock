@@ -6,14 +6,13 @@ namespace StatusDock.Core.Settings;
 public enum ThemePreference { System, Light, Dark }
 public enum EditorPreference { Cursor, VSCode, Explorer }
 public enum StripMode { Compact, Expanded }
-public enum StripUsage { Weekly, FiveHour, Both, None }
 
 /// <summary>All user settings. Stored as JSON in the per-user data folder; secrets are NOT stored here.</summary>
 public sealed class AppSettings
 {
     /// <summary>2 = the taskbar strip shows weekly usage by default (older files are migrated once in <see cref="Normalize"/>).</summary>
     public int SchemaVersion { get; set; } = CurrentSchema;
-    public const int CurrentSchema = 2;
+    public const int CurrentSchema = 3;
     /// <summary>True when <see cref="Normalize"/> upgraded an older file; the caller saves it once.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Migrated { get; private set; }
 
@@ -40,53 +39,20 @@ public sealed class AppSettings
     // Taskbar status strip (live stats next to the system tray)
     public bool TaskbarStripEnabled { get; set; } = true;
     public StripMode TaskbarStripMode { get; set; } = StripMode.Compact;
+    /// <summary>The four taskbar strip sections, in display order, each with its own on/off switch. Hiding a section only
+    /// affects the strip: monitoring, the popup and the dashboard keep working.</summary>
     public List<WidgetSetting> TaskbarStripItems { get; set; } =
     [
         new() { Id = "hrm", Visible = true },
         new() { Id = "claude-week", Visible = true },
+        new() { Id = "codex-week", Visible = true },
         new() { Id = "sessions", Visible = true },
-        new() { Id = "claude-5h", Visible = false },
     ];
-    public static readonly string[] StripItemIds = ["hrm", "claude-week", "sessions", "claude-5h"];
+    /// <summary>hrm: attendance · claude-week / codex-week: weekly usage · sessions: running Claude + Codex sessions.</summary>
+    public static readonly string[] StripItemIds = ["hrm", "claude-week", "codex-week", "sessions"];
+    /// <summary>Sizes and spacing of the strip (Settings → Taskbar strip → Appearance).</summary>
+    public StripAppearance TaskbarStripAppearance { get; set; } = new();
 
-    /// <summary>Which Claude usage window(s) the taskbar strip shows (a view over <see cref="TaskbarStripItems"/>; not stored).
-    /// Both windows always stay in the popup and dashboard.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public StripUsage TaskbarStripUsage
-    {
-        get
-        {
-            bool V(string id) => TaskbarStripItems.FirstOrDefault(i => i.Id == id)?.Visible == true;
-            return (V("claude-week"), V("claude-5h")) switch
-            {
-                (true, true) => StripUsage.Both,
-                (false, true) => StripUsage.FiveHour,
-                (false, false) => StripUsage.None,
-                _ => StripUsage.Weekly,
-            };
-        }
-        set
-        {
-            var week = TaskbarStripItems.FirstOrDefault(i => i.Id == "claude-week");
-            var five = TaskbarStripItems.FirstOrDefault(i => i.Id == "claude-5h");
-            if (week is null || five is null) return;
-            // Switching between single windows keeps the usage slot where the user put it.
-            var (from, to) = value switch
-            {
-                StripUsage.Weekly => (five, week),
-                StripUsage.FiveHour => (week, five),
-                _ => (null, null),
-            };
-            if (from is { Visible: true } && to is { Visible: false })
-            {
-                var i = TaskbarStripItems.IndexOf(week);
-                var j = TaskbarStripItems.IndexOf(five);
-                (TaskbarStripItems[i], TaskbarStripItems[j]) = (TaskbarStripItems[j], TaskbarStripItems[i]);
-            }
-            week.Visible = value is StripUsage.Weekly or StripUsage.Both;
-            five.Visible = value is StripUsage.FiveHour or StripUsage.Both;
-        }
-    }
 
     // HRM
     /// <summary>Your HRM site, e.g. https://hrm.example.com. No default: set when a key is verified in Connections.</summary>
@@ -101,6 +67,9 @@ public sealed class AppSettings
     public bool NotifyApproachingTarget { get; set; } = true;
     public bool NotifyHrmAuthExpired { get; set; } = true;
     public bool NotifyHrmSyncErrors { get; set; } = true;
+
+    public bool CodexUsageEnabled { get; set; }
+    public bool CodexSessionsEnabled { get; set; }
 
     // Claude usage
     public bool ClaudeUsageEnabled { get; set; } = true;
@@ -159,17 +128,27 @@ public sealed class AppSettings
         UsageThresholds = UsageThresholds.Where(t => t is > 0 and <= 100).Distinct().Order().ToList();
         foreach (var id in new[] { "hrm", "claude-usage", "projects" })
             if (Widgets.All(w => w.Id != id)) Widgets.Add(new WidgetSetting { Id = id, Visible = true });
-        TaskbarStripItems = (TaskbarStripItems ?? []).Where(w => StripItemIds.Contains(w.Id)).DistinctBy(w => w.Id).ToList();
-        foreach (var id in StripItemIds)
-            if (TaskbarStripItems.All(w => w.Id != id)) TaskbarStripItems.Add(new WidgetSetting { Id = id, Visible = id != "claude-5h" });
-        if (SchemaVersion < 2)
+        TaskbarStripItems ??= [];
+        TaskbarStripAppearance = (TaskbarStripAppearance ?? new()).Normalize();
+        if (SchemaVersion < 3)
         {
-            // One-time migration: the strip now shows weekly usage by default. A strip that showed only the 5-hour
-            // window switches to weekly in the same position; any other choice is left as the user made it.
-            if (TaskbarStripUsage == StripUsage.FiveHour) TaskbarStripUsage = StripUsage.Weekly;
-            SchemaVersion = 2;
+            // One-time migration to the four-section strip (weekly usage only, one combined running count).
+            // A provider's usage stays visible if any of its windows was shown; the user's other choices are kept.
+            bool? Was(string id) => TaskbarStripItems.FirstOrDefault(w => w.Id == id)?.Visible;
+            bool Any(params string[] ids) => ids.All(id => Was(id) is null) || ids.Any(id => Was(id) == true);
+            TaskbarStripItems =
+            [
+                new() { Id = "hrm", Visible = Was("hrm") ?? true },
+                new() { Id = "claude-week", Visible = Any("claude-week", "claude-5h") },
+                new() { Id = "codex-week", Visible = Any("codex-week", "codex-5h") },
+                new() { Id = "sessions", Visible = Any("sessions", "codex-sessions") },
+            ];
+            SchemaVersion = CurrentSchema;
             Migrated = true;
         }
+        TaskbarStripItems = TaskbarStripItems.Where(w => StripItemIds.Contains(w.Id)).DistinctBy(w => w.Id).ToList();
+        foreach (var id in StripItemIds)
+            if (TaskbarStripItems.All(w => w.Id != id)) TaskbarStripItems.Add(new WidgetSetting { Id = id, Visible = true });
         return this;
     }
 

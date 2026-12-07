@@ -59,6 +59,7 @@ public sealed class AppHost : IAsyncDisposable
         Tracker = new SessionTracker(new GitAwareProjectResolver()) { HistoryRetention = TimeSpan.FromHours(Settings.ActivityRetentionHours) };
         // Checked every 3 minutes: values not renewed for 12 minutes (several missed checks) are shown as stale.
         Usage = new UsageTracker { StaleAfter = TimeSpan.FromMinutes(12) };
+        CodexUsage = new CodexUsageMonitor(Path.Combine(Paths.DataDir, "codex-usage.json"));
         Hrm = new HrmMonitor(CreateHrmClient);
         Cli = new ClaudeCli(log) { Override = Settings.ClaudeExecutableOverride, DemoSource = profile.SessionSource };
         Bridge = new BridgeServer(log);
@@ -93,6 +94,8 @@ public sealed class AppHost : IAsyncDisposable
     public bool IsFirstRun { get; }
     public SessionTracker Tracker { get; }
     public UsageTracker Usage { get; }
+    public CodexUsageMonitor CodexUsage { get; }
+    public CodexSessionMonitor CodexSessions { get; } = new();
     public HrmMonitor Hrm { get; }
     public ClaudeCli Cli { get; }
     public BridgeServer Bridge { get; }
@@ -132,6 +135,8 @@ public sealed class AppHost : IAsyncDisposable
 
     // ================================================================ lifecycle
 
+    private Task _codexTasks = Task.CompletedTask;
+
     public void Start()
     {
         Paths.EnsureCreated();
@@ -168,6 +173,10 @@ public sealed class AppHost : IAsyncDisposable
             _sessionWatcher = new ClaudeSessionWatcher(Log, OnClaudeSessionFileChanged);
             _sessionWatcher.EnsureStarted();
             StartSignInWatcher();
+            CodexUsage.Changed += () => StateChanged?.Invoke();
+            CodexSessions.Changed += () => StateChanged?.Invoke();
+            _codexTasks = Task.WhenAll(Task.Run(() => CodexUsage.RunAsync(_cts.Token)),
+                Task.Run(() => CodexSessions.RunAsync(_cts.Token)));
         }
         _ = Task.Run(() => CliLoop(_cts.Token));
         _ = Task.Run(() => UsageLoop(_cts.Token));
@@ -188,7 +197,7 @@ public sealed class AppHost : IAsyncDisposable
         SaveState();
         Bridge.Dispose();
         _http.Dispose();
-        await Task.CompletedTask;
+        await _codexTasks;
     }
 
     // ================================================================ settings
@@ -213,6 +222,8 @@ public sealed class AppHost : IAsyncDisposable
         Hrm.ApproachMinutes = Settings.HrmApproachMinutes;
         Tracker.HistoryRetention = TimeSpan.FromHours(Settings.ActivityRetentionHours);
         Cli.Override = Settings.ClaudeExecutableOverride;
+        CodexUsage.Configure(!IsDemo && Settings.CodexUsageEnabled);
+        CodexSessions.Configure(!IsDemo && Settings.CodexSessionsEnabled);
     }
 
     // ================================================================ HRM
@@ -524,6 +535,11 @@ public sealed class AppHost : IAsyncDisposable
 
     private void OnBridgeMessage(BridgeEnvelope e)
     {
+        if (e.Kind == BridgeProtocol.KindCodexHook)
+        {
+            if (CodexSessions.OnHook(e) is { } accepted && accepted.Contains("PermissionRequest")) Log.Info(accepted);
+            return;
+        }
         SafeRun(() =>
         {
             if (e.Kind == BridgeProtocol.KindHook)
@@ -629,6 +645,7 @@ public sealed class AppHost : IAsyncDisposable
             await Task.Delay(TimeSpan.FromSeconds(5));
             if (Hrm.OnNetworkRestored()) { Log.Info("Network available again; retrying HRM"); RequestHrmRefresh(); }
             RetryUsageSoon("network available again");
+            if (!IsDemo && Settings.CodexUsageEnabled) CodexUsage.Refresh();
         });
     }
 
@@ -643,6 +660,7 @@ public sealed class AppHost : IAsyncDisposable
             RequestCliRefresh(force: true);
             RequestHrmRefresh();
             WakeUsage(); // values older than the cadence are refreshed by the policy
+            if (!IsDemo && Settings.CodexUsageEnabled) CodexUsage.Refresh();
         });
     }
 
@@ -680,6 +698,9 @@ public sealed class AppHost : IAsyncDisposable
     // ================================================================ Claude integration management
 
     public IntegrationStatus IntegrationStatus() => Integration.GetStatus(Paths.BridgeExe);
+
+    public CodexHooksIntegration CreateCodexHooksIntegration() =>
+        new(Path.Combine(CodexHooksIntegration.CodexHome(), "hooks.json"), Paths.BackupDir, Paths.BridgeExe);
 
     private static readonly IntegrationResult DemoRefused =
         new(false, false, "Not available in demo mode: demo mode never changes Claude Code settings.");

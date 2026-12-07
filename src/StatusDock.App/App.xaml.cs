@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -277,6 +277,7 @@ public partial class App : Application
     {
         "attendance" => new AttendancePage(),
         "usage" => new UsagePage(),
+        "codex" => new CodexPage(),
         "projects" => new ProjectsPage(),
         "connections" => new ConnectionsPage(),
         "settings" => new SettingsPage(_host),

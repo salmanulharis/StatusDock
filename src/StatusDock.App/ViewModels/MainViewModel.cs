@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StatusDock.App.Services;
 using StatusDock.Core.Common;
+using StatusDock.Core.Runtime;
 using StatusDock.Core.Integration;
 using StatusDock.Core.Providers;
 using StatusDock.Core.Sessions;
@@ -108,7 +109,9 @@ public sealed partial class MainViewModel : ObservableObject
         var src = installed
             ? $"Live events from Claude Code hooks, reconciled with 'claude agents'{(cli.LastSuccessAt is { } t ? $" ({TimeFormat.Ago(t, now)})" : "")}."
             : "Using 'claude agents' only — enable the Claude Code integration in Connections for immediate updates and waiting/permission detection.";
-        Projects.Update(_host.Tracker, now, s.RespondedShownAsIdleAfterMinutes, src, projectsHealth, installed);
+        var codexSessions = _host.IsDemo ? DemoData.CodexSessions(now) : _host.CodexSessions.Sessions;
+        RefreshCodexDisplay(now, codexSessions);
+        Projects.Update(_host.Tracker, now, s.RespondedShownAsIdleAfterMinutes, src, projectsHealth, installed, codexSessions);
 
         // Connections
         ClaudeSettingsPath = _host.Integration.SettingsPath;
@@ -136,6 +139,8 @@ public sealed partial class MainViewModel : ObservableObject
             new("Claude usage", Usage.Health.Summary, Palette.For(Usage.Health.Status), Usage.SourceText, "usage"),
             new("Claude Code sessions", Projects.Health.Summary, Palette.For(Projects.Health.Status), ClaudeCliText, "projects"),
         };
+        if (ShowCodex)
+            rows.Add(new("Codex", CodexConnection, CodexBrush, CodexSessionStatus, "codex"));
         HrmViewModel.Sync(Connections, rows);
 
         // Freshness is judged per integration: older Claude usage values are labelled on the usage widget itself and never
@@ -156,7 +161,8 @@ public sealed partial class MainViewModel : ObservableObject
             OverallBrush = Palette.Waiting;
             ShowSetup = false;
         }
-        Strip.Update(s, Hrm, Usage, Projects, s.HrmEnabled && HrmHasKey);
+        Strip.Update(s, Hrm, Usage, Projects, s.HrmEnabled && HrmHasKey, ShowCodex,
+            _host.IsDemo ? DemoData.CodexUsage(now) : _host.CodexUsage.Usage, codexSessions, now);
     }
 
     public void InvalidateIntegration() => _integration = null;
@@ -167,10 +173,10 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var w in _host.Settings.TaskbarStripItems)
             StripItems.Add(new WidgetViewModel(w.Id, w.Id switch
             {
-                "hrm" => "Attendance: on/off shift and time worked today",
-                "claude-5h" => "Claude 5-hour usage",
-                "sessions" => "Claude Code sessions working (and waiting for you)",
+                "hrm" => "HRM attendance",
                 "claude-week" => "Claude weekly usage",
+                "codex-week" => "Codex weekly usage",
+                "sessions" => "Running sessions (Claude + Codex)",
                 _ => w.Id,
             }) { Visible = w.Visible });
     }
@@ -228,6 +234,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void RefreshAll()
     {
+        RefreshCodex();
         _host.RequestHrmRefresh();
         _host.RequestCliRefresh(force: true);
         _host.RequestUsageRefresh(); // a genuine usage check (within Claude Code's ~1-minute reuse window it runs right after)

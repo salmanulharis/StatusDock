@@ -89,6 +89,16 @@
                 </StackPanel>
             </Border>
 
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="OpenAI Codex" Style="{StaticResource SD.CardTitle}"/>
+                    <TextBlock Text="{Binding CodexConnection}" Style="{StaticResource SD.Caption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding CodexSessionStatus}" Style="{StaticResource SD.Caption}" TextWrapping="Wrap"/>
+                    <Button Style="{StaticResource SD.Button}" Content="Open Codex diagnostics" HorizontalAlignment="Left" Margin="0,10,0,0"
+                            Command="{Binding NavigateCommand}" CommandParameter="codex"/>
+                </StackPanel>
+            </Border>
+
             <!-- Data -->
             <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
                 <StackPanel>

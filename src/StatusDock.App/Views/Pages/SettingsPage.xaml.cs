@@ -21,44 +21,47 @@ public partial class SettingsPage : UserControl
         ThemeCombo.ItemsSource = Enum.GetValues<ThemePreference>();
         EditorCombo.ItemsSource = Enum.GetValues<EditorPreference>();
         StripModeCombo.ItemsSource = Enum.GetValues<StripMode>();
+        SpacingCombo.ItemsSource = Enum.GetValues<StripSpacing>();
         _saveDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _saveDebounce.Tick += (_, _) => { _saveDebounce.Stop(); Persist(); };
 
         // Any checkbox / combo / text change inside the page schedules a save.
         AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler((_, _) => ScheduleSave()));
         AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler((_, _) => ScheduleSave()));
-        AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => ScheduleSave()));
+        AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource == SpacingCombo) ApplyAppearance();
+            ScheduleSave();
+        }));
+        // Appearance sliders: the strip and the preview update on every step; saving is debounced (ScheduleSave).
+        // Only sliders: the page's own scroll bar is a RangeBase too.
+        AddHandler(RangeBase.ValueChangedEvent, new RoutedPropertyChangedEventHandler<double>((_, e) =>
+        {
+            if (e.OriginalSource is not Slider) return;
+            ApplyAppearance();
+            ScheduleSave();
+        }));
         AddHandler(LostFocusEvent, new RoutedEventHandler((_, e) => { if (e.OriginalSource is TextBox) ScheduleSave(); }));
         Loaded += (_, _) => LoadFreeText();
     }
 
-    public sealed record UsageOption(StripUsage Value, string Label);
-
-    private static readonly UsageOption[] UsageOptions =
-    [
-        new(StripUsage.Weekly, "Weekly (7d)"),
-        new(StripUsage.FiveHour, "5-hour (5h)"),
-        new(StripUsage.Both, "Both"),
-        new(StripUsage.None, "None"),
-    ];
-
-    private bool _loadingUsage;
-
-    private void StripUsage_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loadingUsage || StripUsageCombo.SelectedItem is not UsageOption o) return;
-        _host.UpdateSettings(s => s.TaskbarStripUsage = o.Value);
-        if (DataContext is MainViewModel vm) { vm.RebuildStripItems(); vm.Refresh(); }
-    }
-
     private void LoadFreeText()
     {
-        _loadingUsage = true;
-        StripUsageCombo.ItemsSource = UsageOptions;
-        StripUsageCombo.SelectedItem = UsageOptions.First(o => o.Value == _host.Settings.TaskbarStripUsage);
-        _loadingUsage = false;
         ThresholdBox.Text = string.Join(", ", _host.Settings.UsageThresholds);
         ExcludedBox.Text = string.Join(Environment.NewLine, _host.Settings.ExcludedPaths);
+    }
+
+    private void ApplyAppearance()
+    {
+        if (IsLoaded && DataContext is MainViewModel vm) vm.Strip.ApplyAppearance(_host.Settings.TaskbarStripAppearance);
+    }
+
+    private void ResetAppearance_Click(object sender, RoutedEventArgs e)
+    {
+        _host.Settings.TaskbarStripAppearance = new StripAppearance();
+        AppearancePanel.DataContext = _host.Settings.TaskbarStripAppearance; // rebinds the sliders to the defaults
+        ApplyAppearance();
+        ScheduleSave();
     }
 
     private void ScheduleSave()

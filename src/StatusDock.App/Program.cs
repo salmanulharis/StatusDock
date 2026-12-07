@@ -31,6 +31,9 @@ public static class Program
             // Isolated demo: dummy data only. If it can't be set up, stop — never fall back to the real profile.
             try
             {
+                var scenario = Array.IndexOf(args, "--demo-scenario");
+                if (scenario >= 0 && scenario + 1 < args.Length && DemoData.Scenarios.Contains(args[scenario + 1]))
+                    DemoData.Scenario = args[scenario + 1];
                 var i = Array.IndexOf(args, "--demo-dir");
                 profile = DemoEnvironment.Create(i >= 0 && i + 1 < args.Length ? args[i + 1] : null);
             }
@@ -87,6 +90,13 @@ public static class Program
             log.Info("Uninstall: Claude integration — " + r.Message);
         }
         catch (Exception ex) { log.Warn("Uninstall: Claude integration cleanup failed", ex); }
+        try
+        {
+            var hooks = new CodexHooksIntegration(Path.Combine(CodexHooksIntegration.CodexHome(), "hooks.json"),
+                AppPaths.Default.BackupDir, AppPaths.Default.BridgeExe);
+            hooks.Apply(hooks.Preview(remove: true));
+        }
+        catch (Exception ex) { log.Warn("Uninstall: Codex integration cleanup failed", ex); }
         try { AutoStart.Set(false); } catch (Exception ex) { log.Warn("Uninstall: autostart cleanup failed", ex); }
         try
         {

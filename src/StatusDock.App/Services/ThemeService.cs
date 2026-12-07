@@ -9,6 +9,7 @@ public static class ThemeService
 {
     private static ThemePreference _pref = ThemePreference.System;
     public static bool IsDark { get; private set; }
+    private static bool? _applied;
     public static event Action? Changed;
 
     public static void Initialize(ThemePreference pref)
@@ -36,9 +37,13 @@ public static class ThemeService
             ThemePreference.Light => false,
             _ => !AppsUseLightTheme(),
         };
-        IsDark = dark;
         var app = Application.Current;
         if (app is null) return;
+        // Re-applying an unchanged theme re-templates every window (scroll positions reset, list items regenerate),
+        // so only act on a real change. Settings saves and frequent system "General" notifications land here.
+        if (_applied == dark) return;
+        _applied = dark;
+        IsDark = dark;
 #pragma warning disable WPF0001
         app.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
 #pragma warning restore WPF0001

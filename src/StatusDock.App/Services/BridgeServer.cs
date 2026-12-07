@@ -76,7 +76,7 @@ public sealed class BridgeServer : IDisposable
             if (JsonNode.Parse(line) is not JsonObject o) return;
             if (o["v"] is not JsonValue v || !v.TryGetValue<int>(out var ver) || ver != BridgeProtocol.Version) return;
             var kind = o["kind"]?.GetValue<string>();
-            if (kind is not (BridgeProtocol.KindHook or BridgeProtocol.KindStatusLine)) return;
+            if (kind is not (BridgeProtocol.KindHook or BridgeProtocol.KindStatusLine or BridgeProtocol.KindCodexHook)) return;
             if (o["data"] is not JsonObject data) return;
             var at = o["ts"] is JsonValue ts && ts.TryGetValue<string>(out var s) && DateTimeOffset.TryParse(s, out var t) ? t.ToLocalTime() : DateTimeOffset.Now;
             int? pid = JsonNum.TryGet(o["pid"], out var p) ? (int)p : null;

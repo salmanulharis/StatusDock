@@ -1,0 +1,105 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:v="clr-namespace:StatusDock.App.Views"
+                    xmlns:vm="clr-namespace:StatusDock.App.ViewModels">
+    <!--
+      Taskbar strip visuals, shared by the strip window and the live preview in Settings so both render identically.
+      Layout:  ● 3:45 │ [Claude] 2% │ [Codex] 18% │ ▶ 3     (punched out: ⚠ OUT replaces the attendance section)
+      The templates read separator colour from the hosting window's MainViewModel (DataContext.Strip).
+    -->
+    <BooleanToVisibilityConverter x:Key="Strip.BoolToVis"/>
+    <v:InverseBoolToVisibilityConverter x:Key="Strip.InverseBoolToVis"/>
+    <v:NotNullToBoolConverter x:Key="Strip.NotNullToBool"/>
+    <FontFamily x:Key="Strip.Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+    <!-- Claude mark (24×24), original colour #D97757. Source: the Claude Code extension's own claude-logo.svg. -->
+    <Geometry x:Key="Strip.ClaudeMark">M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.490-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.030.456.898.243.832.091.255h.158V9.010l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.020.225.79.522.474.638-.079.485-1.215.62-1.640-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.810 2.509 2.330.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.620h-.128v.17l.444.649 2.345 3.521.122 1.080-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.530.286-1.900.17-.632-.012-.042-.14.018-1.434 1.967-2.180 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.440-1.882.93-1.086-.006-.158h-.055L4.132 18.560l-1.130.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z</Geometry>
+
+    <!-- Codex mark (20×20, monochrome, drawn in the taskbar text colour). Source: the Codex extension's CodexIcon. -->
+    <GeometryGroup x:Key="Strip.CodexMark" FillRule="EvenOdd">
+        <Geometry>M13.334 11.417C13.701 11.4172 13.9989 11.715 13.9991 12.082C13.9991 12.4491 13.7011 12.7468 13.334 12.7471H10.834C10.4667 12.7471 10.169 12.4493 10.169 12.082C10.1691 11.7149 10.4668 11.417 10.834 11.417H13.334Z</Geometry>
+        <Geometry>M6.74222 7.34569C7.05709 7.15708 7.46546 7.25942 7.65433 7.57421L8.77542 9.44237C8.98061 9.78481 8.98081 10.2133 8.77542 10.5557L7.65433 12.4248C7.46553 12.7393 7.05697 12.8414 6.74222 12.6533C6.42734 12.4644 6.32486 12.0551 6.5137 11.7402L7.55765 9.99901L6.5137 8.2578C6.32498 7.94291 6.42739 7.53459 6.74222 7.34569Z</Geometry>
+        <Geometry>M7.79788 1.78026C9.31113 1.37492 10.8493 1.79464 11.9385 2.75878C13.365 2.46738 14.9091 2.87391 16.0176 3.98241C17.1255 5.09072 17.5303 6.63371 17.2393 8.05956C18.2041 9.14893 18.6251 10.6875 18.2198 12.2012C17.8139 13.715 16.6793 14.837 15.2989 15.2978C14.8382 16.6783 13.7171 17.8128 12.2032 18.2187C10.6893 18.6244 9.15004 18.2033 8.06058 17.2383C6.63475 17.5294 5.09176 17.1246 3.98343 16.0166C2.87526 14.9084 2.46879 13.3647 2.7598 11.9385C1.79537 10.8489 1.37594 9.31012 1.78128 7.79686C2.18691 6.28323 3.31979 5.16038 4.70023 4.69921C5.1613 3.31879 6.28422 2.18595 7.79788 1.78026ZM11.1094 3.79979C10.3375 3.08594 9.23002 2.77333 8.14261 3.06444C7.05488 3.3559 6.25114 4.18036 5.93949 5.18456C5.82791 5.54387 5.54587 5.82695 5.18656 5.93846C4.18211 6.24995 3.35702 7.05347 3.06546 8.14159C2.77429 9.22936 3.08701 10.3376 3.80081 11.1094C4.05589 11.3856 4.15916 11.771 4.0762 12.1377C3.844 13.1631 4.1275 14.2798 4.92386 15.0762C5.72013 15.8721 6.83591 16.1552 7.86136 15.9228L8.00003 15.9004C8.32338 15.868 8.64895 15.9747 8.89066 16.1982C9.66269 16.9123 10.7707 17.225 11.8584 16.9336C12.9458 16.6421 13.749 15.8179 14.0606 14.8135L14.1094 14.6826C14.243 14.3859 14.4987 14.1571 14.8135 14.0596C15.8182 13.7481 16.644 12.9452 16.9356 11.8574C17.2269 10.7698 16.9131 9.66163 16.1993 8.88964C15.9438 8.61338 15.8408 8.22731 15.9239 7.86034C16.1562 6.83493 15.873 5.71912 15.0772 4.92284C14.2807 4.12638 13.1643 3.8428 12.1387 4.07518C11.7718 4.1584 11.3858 4.05506 11.1094 3.79979Z</Geometry>
+    </GeometryGroup>
+
+    <!-- Running: filled play triangle with softened corners (no circle). -->
+    <Geometry x:Key="Strip.Play">M1,1.2 C1,0.4 1.8,0 2.5,0.4 L9.4,4.7 C10,5.1 10,5.9 9.4,6.3 L2.5,10.6 C1.8,11 1,10.6 1,9.8 Z</Geometry>
+
+    <!-- The icon (or dot / warning) in front of a value. -->
+    <DataTemplate x:Key="Strip.Lead">
+        <Grid VerticalAlignment="Center">
+            <!-- Every lead is centred on the row; Stretch="Uniform" fits each vector's own bounds (not its origin), so the
+                 marks carry no built-in padding. Only Height is set: the width follows each shape's aspect ratio, which keeps
+                 the visible icon-to-value gap identical for all four sections. -->
+            <Ellipse x:Name="Dot" Width="{Binding Look.DotSize}" Height="{Binding Look.DotSize}" Fill="{Binding DotBrush}"
+                     Margin="{Binding Look.IconMargin}" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <TextBlock x:Name="Warn" Text="&#xE7BA;" FontFamily="{StaticResource Strip.Icons}" FontSize="{Binding Look.WarningSize}"
+                       Foreground="{Binding DataContext.Strip.WarningBrush, RelativeSource={RelativeSource AncestorType=Window}}"
+                       LineStackingStrategy="BlockLineHeight" LineHeight="{Binding Look.WarningLineHeight}"
+                       Margin="{Binding Look.IconMargin}" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock.RenderTransform><TranslateTransform Y="{Binding Look.WarningShift}"/></TextBlock.RenderTransform>
+            </TextBlock>
+            <Path x:Name="Claude" Data="{StaticResource Strip.ClaudeMark}" Fill="#D97757" Stretch="Uniform" Height="{Binding Look.ClaudeSize}"
+                  Margin="{Binding Look.IconMargin}" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <Path x:Name="Codex" Data="{StaticResource Strip.CodexMark}" Stretch="Uniform" Height="{Binding Look.CodexSize}"
+                  Fill="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource Self}}"
+                  Margin="{Binding Look.IconMargin}" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <Path x:Name="Play" Data="{StaticResource Strip.Play}" Height="{Binding Look.PlayHeight}" Stretch="Uniform"
+                  Fill="{Binding GlyphBrush}" Margin="{Binding Look.IconMargin}" VerticalAlignment="Center" Visibility="Collapsed"/>
+        </Grid>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Icon}" Value="dot"><Setter TargetName="Dot" Property="Visibility" Value="Visible"/></DataTrigger>
+            <DataTrigger Binding="{Binding Icon}" Value="warning"><Setter TargetName="Warn" Property="Visibility" Value="Visible"/></DataTrigger>
+            <DataTrigger Binding="{Binding Icon}" Value="claude"><Setter TargetName="Claude" Property="Visibility" Value="Visible"/></DataTrigger>
+            <DataTrigger Binding="{Binding Icon}" Value="codex"><Setter TargetName="Codex" Property="Visibility" Value="Visible"/></DataTrigger>
+            <DataTrigger Binding="{Binding Icon}" Value="play"><Setter TargetName="Play" Property="Visibility" Value="Visible"/></DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+
+    <!-- Sections dropped to fit the taskbar are hidden in the strip and, identically, in the Settings preview. -->
+    <Style x:Key="Strip.ItemContainer" TargetType="ContentPresenter">
+        <Setter Property="Visibility" Value="{Binding IsShown, Converter={StaticResource Strip.BoolToVis}}"/>
+    </Style>
+
+    <!-- Compact: one row. -->
+    <DataTemplate x:Key="Strip.CompactItem">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Height="{Binding Look.RowHeight}" Opacity="{Binding Opacity}">
+            <Rectangle Width="1" Height="{Binding Look.SeparatorHeight}" Margin="{Binding SeparatorMargin}" VerticalAlignment="Center"
+                       Fill="{Binding DataContext.Strip.SeparatorBrush, RelativeSource={RelativeSource AncestorType=Window}}"
+                       Visibility="{Binding ShowSeparator, Converter={StaticResource Strip.BoolToVis}}"/>
+            <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource Strip.Lead}" VerticalAlignment="Center"/>
+            <TextBlock x:Name="Val" Text="{Binding Value}" FontSize="{Binding Look.TextSize}" FontWeight="SemiBold" VerticalAlignment="Center"
+                       LineStackingStrategy="BlockLineHeight" LineHeight="{Binding Look.LineHeight}"
+                       Typography.NumeralAlignment="Tabular">
+                <TextBlock.RenderTransform><TranslateTransform Y="{Binding Look.TextShift}"/></TextBlock.RenderTransform>
+            </TextBlock>
+        </StackPanel>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding ValueBrush, Converter={StaticResource Strip.NotNullToBool}}" Value="True">
+                <Setter TargetName="Val" Property="Foreground" Value="{Binding ValueBrush}"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+
+    <!-- Expanded (optional layout): a small caption above the same row, like the clock's two lines. -->
+    <DataTemplate x:Key="Strip.ExpandedItem">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Opacity="{Binding Opacity}">
+            <Rectangle Width="1" Height="26" Margin="{Binding SeparatorMargin}" VerticalAlignment="Center"
+                       Fill="{Binding DataContext.Strip.SeparatorBrush, RelativeSource={RelativeSource AncestorType=Window}}"
+                       Visibility="{Binding ShowSeparator, Converter={StaticResource Strip.BoolToVis}}"/>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{Binding Caption}" FontSize="{Binding Look.CaptionSize}" Opacity="0.72" HorizontalAlignment="Left"/>
+                <StackPanel Orientation="Horizontal">
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource Strip.Lead}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="Val" Text="{Binding Value}" FontSize="{Binding Look.TextSize}" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Typography.NumeralAlignment="Tabular"/>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding ValueBrush, Converter={StaticResource Strip.NotNullToBool}}" Value="True">
+                <Setter TargetName="Val" Property="Foreground" Value="{Binding ValueBrush}"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+</ResourceDictionary>

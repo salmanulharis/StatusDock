@@ -23,7 +23,7 @@ Every result carries one of these labels:
 | Privacy filter | Prompts, tool input/output, messages and transcript paths are dropped; per-user pipe |
 | HRM | Documented response shapes; **only `me/status`, `attendance` and `attendance/punches` are ever requested, and any other path is refused**; Bearer key, `/api/v1`, GET only, HTTPS only; 401/403/404/429/5xx mapping; worked time = settled pairs + the open period (never time since the first punch-in), including **overnight shifts**; latest punch-out from `/me/status` when punch rows aren't permitted, but never yesterday's; full history only every 30 min; missing `attendance.read` notified once with a 30-min retry; punch-history permission re-checked after 6 h; disconnect forgets cached data; prompt retry after network restore; yesterday's cache never shown as today |
 | Claude settings integration | **Preview writes nothing and matches what Install writes**; Install refuses if `settings.json` changed after the review; missing file shown as "created"; already-installed shows no change; unrelated settings and hooks preserved; byte-exact backup and rollback; a user status line is chained and restored |
-| Taskbar strip layout | Placed exactly in the gap between the app buttons and the tray; gaps scale with DPI; width capped; hidden when the content doesn't fit, for full-screen apps, an auto-hidden taskbar, a vertical or missing taskbar, or an unknown layout; settings keep every item once, in the user's order; weekly usage is the default strip item; an older configuration showing 5-hour is migrated once to weekly in the same position, with every other setting unchanged; Weekly / 5-hour / Both / None choice |
+| Taskbar strip layout | Placed exactly in the gap between the app buttons and the tray; gaps scale with DPI; width capped; hidden when the content doesn't fit, for full-screen apps, an auto-hidden taskbar, a vertical or missing taskbar, or an unknown layout; settings keep the four sections once, in the user's order; new settings show all four; schema-2 strip settings migrate once, keeping sections the user had hidden hidden; worked time uses `H:MM`; appearance defaults reproduce the approved design, older files get defaults, invalid values are clamped, overall scale multiplies each size, Claude and Codex sizes are independent, sizes too tall for the taskbar are clamped (rounded down), tighter spacing exists for every spacing choice |
 | Usage, settings | No data versus not provided, stale data, reset passed, alerts; a corrupt settings file falls back to defaults |
 
 ## 2. Real Windows checks
@@ -150,3 +150,15 @@ Every result carries one of these labels:
 | Extracted x64 portable starts | **REAL ✅** started from the extracted ZIP in `--demo` mode, ran with 0 outbound connections, then closed |
 | Packages contain no settings, credentials or personal data | **REAL ✅** the installer package holds only application files; binaries scanned for API keys, tokens, email addresses and private project names: none found |
 | ARM64 executables run | **NOT TESTED** no ARM64 hardware |
+
+## StatusDock v0.2.0
+
+Results are in the [v0.2.0 notes](releases/v0.2.0.md#verification-windows-11-x64-codex-01740-alpha17-bundled-with-cursor).
+
+How to verify Codex without side effects:
+
+- **Quota and sessions:** run `CodexUsageMonitor` and `CodexSessionMonitor` in a small console probe that references `src/StatusDock.App/bin/Debug/net10.0-windows/StatusDock.dll`. Both are read-only.
+- **Failure paths:** pass a locator to `new CodexUsageMonitor(cache, () => path)`: `null` (missing), a fake `codex.exe` that answers `initialize` and returns -32601 (unsupported), or any non-App-Server executable.
+- **Hooks:** generate `hooks.json` with `CodexHooksIntegration` in a temporary folder, start `codex app-server` with `CODEX_HOME` set to it, and call `hooks/list`. Never edit `~/.codex` for tests.
+- **Bridge path:** pipe a synthetic payload into the exact hook command. The log shows `Codex PermissionRequest for <id>`.
+- **CPU:** compare against an idle .NET control process. A Restart Manager query costs about 100 ms of CPU, so watch how often it runs.

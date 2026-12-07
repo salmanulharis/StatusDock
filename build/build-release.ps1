@@ -8,7 +8,7 @@
   powershell -ExecutionPolicy Bypass -File build/build-release.ps1 -Version 0.2.0 -Runtimes win-x64
 #>
 param(
-    [string]$Version = "0.1.5",
+    [string]$Version = "0.2.0",
     [string[]]$Runtimes = @("win-x64", "win-arm64"),
     [switch]$SkipTests
 )

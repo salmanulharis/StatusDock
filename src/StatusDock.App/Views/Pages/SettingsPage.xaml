@@ -1,7 +1,12 @@
 <UserControl x:Class="StatusDock.App.Views.Pages.SettingsPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:StatusDock.App.Views">
     <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Themes/Strip.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
         <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
             <Setter Property="Margin" Value="0,6,0,0"/>
             <Setter Property="Foreground" Value="{DynamicResource SD.Text}"/>
@@ -9,6 +14,8 @@
         <Style x:Key="Row" TargetType="Grid">
             <Setter Property="Margin" Value="0,8,0,0"/>
         </Style>
+        <v:ZeroToVisibilityConverter x:Key="ZeroToVis"/>
+        </ResourceDictionary>
     </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,24">
         <StackPanel MaxWidth="820">
@@ -82,16 +89,88 @@
                             <ComboBox x:Name="StripModeCombo" Grid.Column="1" SelectedItem="{Binding TaskbarStripMode}" AutomationProperties.Name="Taskbar strip layout"
                                       ToolTip="Compact: one line of values. Expanded: a label above each value (needs more room; falls back to compact)."/>
                         </Grid>
-                        <Grid Style="{StaticResource Row}">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
-                            <TextBlock Text="Claude usage on the strip" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
-                            <ComboBox x:Name="StripUsageCombo" Grid.Column="1" DisplayMemberPath="Label" SelectionChanged="StripUsage_Changed"
-                                      AutomationProperties.Name="Claude usage on the taskbar strip"
-                                      ToolTip="Which usage window the strip shows. The popup and dashboard always show both, with reset times."/>
-                        </Grid>
                     </StackPanel>
                     <TextBlock Text="{Binding Strip.StatusText}" Style="{StaticResource SD.Muted}" Margin="0,6,0,0"/>
-                    <TextBlock Text="Items (order and visibility)" Style="{StaticResource SD.CardTitle}" FontSize="13" Margin="0,14,0,4"/>
+                    <TextBlock Text="Preview" Style="{StaticResource SD.CardTitle}" FontSize="13" Margin="0,14,0,6"/>
+                    <!-- Live preview: the same templates and data as the real strip, on a taskbar-coloured background. -->
+                    <Border HorizontalAlignment="Left" MinWidth="160" MinHeight="48" Padding="12,4" CornerRadius="6"
+                            Background="{Binding Strip.PreviewBackground}" TextElement.Foreground="{Binding Strip.TextBrush}"
+                            TextElement.FontFamily="Segoe UI" TextOptions.TextFormattingMode="Display"
+                            AutomationProperties.Name="{Binding Strip.Summary}">
+                        <Grid VerticalAlignment="Center">
+                            <ItemsControl ItemsSource="{Binding Strip.Items}" ItemTemplate="{StaticResource Strip.CompactItem}" ItemContainerStyle="{StaticResource Strip.ItemContainer}" Focusable="False">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                            <TextBlock x:Name="PreviewEmpty" Text="Every section is off: the strip is hidden." FontSize="12" Opacity="0.7"
+                                       Visibility="{Binding Strip.Items.Count, Converter={StaticResource ZeroToVis}}"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock Text="Appearance" Style="{StaticResource SD.CardTitle}" FontSize="13" Margin="0,14,0,0"/>
+                    <TextBlock Style="{StaticResource SD.Caption}" Margin="0,2,0,0" TextWrapping="Wrap" TextTrimming="None"
+                               Text="Changes show at once on the taskbar and in the preview. Sizes larger than the taskbar allows are reduced to fit its height."/>
+                    <StackPanel x:Name="AppearancePanel" DataContext="{Binding Settings.TaskbarStripAppearance}">
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="260"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Overall scale" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <Slider x:Name="ScaleSlider" Grid.Column="1" Minimum="75" Maximum="150" Value="{Binding ScalePercent}" TickFrequency="5" SmallChange="5" LargeChange="5"
+                                    IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="Overall scale" ToolTip="Resizes everything below in proportion; your individual sizes are kept."/>
+                            <TextBlock Grid.Column="2" Margin="12,0,0,0" MinWidth="56" VerticalAlignment="Center" Style="{StaticResource SD.Caption}"
+                                       Text="{Binding Value, ElementName=ScaleSlider, StringFormat='{}{0:0} %'}"/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="260"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Text size" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <Slider x:Name="TextSlider" Grid.Column="1" Minimum="10" Maximum="18" Value="{Binding TextSize}" TickFrequency="0.5" SmallChange="0.5" LargeChange="0.5"
+                                    IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="Text size" ToolTip="Size of the values (time, percentages, count)."/>
+                            <TextBlock Grid.Column="2" Margin="12,0,0,0" MinWidth="56" VerticalAlignment="Center" Style="{StaticResource SD.Caption}"
+                                       Text="{Binding Value, ElementName=TextSlider, StringFormat='{}{0:0.#} DIP'}"/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="260"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Claude icon size" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <Slider x:Name="ClaudeSlider" Grid.Column="1" Minimum="12" Maximum="28" Value="{Binding ClaudeIconSize}" TickFrequency="1" SmallChange="1" LargeChange="1"
+                                    IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="Claude icon size" ToolTip="Size of the Claude mark."/>
+                            <TextBlock Grid.Column="2" Margin="12,0,0,0" MinWidth="56" VerticalAlignment="Center" Style="{StaticResource SD.Caption}"
+                                       Text="{Binding Value, ElementName=ClaudeSlider, StringFormat='{}{0:0} DIP'}"/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="260"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Codex icon size" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <Slider x:Name="CodexSlider" Grid.Column="1" Minimum="12" Maximum="28" Value="{Binding CodexIconSize}" TickFrequency="1" SmallChange="1" LargeChange="1"
+                                    IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="Codex icon size" ToolTip="Size of the Codex mark."/>
+                            <TextBlock Grid.Column="2" Margin="12,0,0,0" MinWidth="56" VerticalAlignment="Center" Style="{StaticResource SD.Caption}"
+                                       Text="{Binding Value, ElementName=CodexSlider, StringFormat='{}{0:0} DIP'}"/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="260"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Attendance icon size" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <Slider x:Name="DotSlider" Grid.Column="1" Minimum="5" Maximum="12" Value="{Binding AttendanceIconSize}" TickFrequency="0.5" SmallChange="0.5" LargeChange="0.5"
+                                    IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="Attendance icon size" ToolTip="Size of the attendance dot."/>
+                            <TextBlock Grid.Column="2" Margin="12,0,0,0" MinWidth="56" VerticalAlignment="Center" Style="{StaticResource SD.Caption}"
+                                       Text="{Binding Value, ElementName=DotSlider, StringFormat='{}{0:0.#} DIP'}"/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="260"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Running icon size" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <Slider x:Name="PlaySlider" Grid.Column="1" Minimum="8" Maximum="18" Value="{Binding RunningIconSize}" TickFrequency="0.5" SmallChange="0.5" LargeChange="0.5"
+                                    IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="Running icon size" ToolTip="Size of the running ▶ triangle."/>
+                            <TextBlock Grid.Column="2" Margin="12,0,0,0" MinWidth="56" VerticalAlignment="Center" Style="{StaticResource SD.Caption}"
+                                       Text="{Binding Value, ElementName=PlaySlider, StringFormat='{}{0:0.#} DIP'}"/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Spacing" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="SpacingCombo" Grid.Column="1" SelectedItem="{Binding Spacing}" AutomationProperties.Name="Strip spacing"
+                                      ToolTip="Space between sections. When the taskbar is short of room the strip still tightens it before hiding a section."/>
+                            <Button Grid.Column="2" HorizontalAlignment="Right" Content="Reset to defaults" Click="ResetAppearance_Click"
+                                    ToolTip="Resets appearance only; section switches and order are kept." AutomationProperties.Name="Reset strip appearance to defaults"/>
+                        </Grid>
+                    </StackPanel>
+                    <TextBlock Text="Sections" Style="{StaticResource SD.CardTitle}" FontSize="13" Margin="0,14,0,0"/>
+                    <TextBlock Style="{StaticResource SD.Caption}" Margin="0,2,0,4" TextWrapping="Wrap" TextTrimming="None"
+                               Text="Hiding a section only changes the strip. Monitoring, the popup and the dashboard keep working, and the running count always includes Claude and Codex."/>
                     <ItemsControl ItemsSource="{Binding StripItems}" Focusable="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -195,6 +274,16 @@
                     <CheckBox Content="A background task or subagent finishes" IsChecked="{Binding NotifyBackgroundCompleted}"/>
                     <CheckBox Content="A session is interrupted or stops with an error" IsChecked="{Binding NotifyInterrupted}"/>
                     <CheckBox Content="A session disconnects (process exited)" IsChecked="{Binding NotifyDisconnected}"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource SD.Card}" Margin="0,14,0,0" Padding="20">
+                <StackPanel IsEnabled="{Binding CodexCanConfigure}">
+                    <TextBlock Text="OPENAI CODEX" Style="{StaticResource SD.SectionTitle}"/>
+                    <CheckBox Content="Monitor Codex account usage" IsChecked="{Binding Settings.CodexUsageEnabled}"/>
+                    <CheckBox Content="Monitor local Codex sessions" IsChecked="{Binding Settings.CodexSessionsEnabled}"/>
+                    <Button Style="{StaticResource SD.Button}" Content="Open Codex diagnostics" HorizontalAlignment="Left" Margin="0,8,0,0"
+                            Command="{Binding NavigateCommand}" CommandParameter="codex"/>
                 </StackPanel>
             </Border>
 

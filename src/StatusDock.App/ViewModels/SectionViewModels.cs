@@ -22,6 +22,8 @@ public sealed partial class HrmViewModel : ObservableObject
     [ObservableProperty] private string _statusText = "Not connected";
     [ObservableProperty] private Brush _statusBrush = Palette.Neutral;
     [ObservableProperty] private string _workedText = "—";
+    /// <summary>Worked time as H:MM for the taskbar strip ("—" without data).</summary>
+    [ObservableProperty] private string _workedClock = "—";
     [ObservableProperty] private string _targetText = "";
     [ObservableProperty] private double _progress;
     [ObservableProperty] private string _remainingText = "";
@@ -63,6 +65,7 @@ public sealed partial class HrmViewModel : ObservableObject
         else { StatusText = v.IsOnShift ? "On shift" : "Off shift"; StatusBrush = v.IsOnShift ? Palette.Running : Palette.Idle; }
 
         WorkedText = HasData ? TimeFormat.Minutes(v.WorkedMinutes) : "—";
+        WorkedClock = HasData ? TimeFormat.Clock(v.WorkedMinutes) : "—";
         TargetText = $"of {TimeFormat.Minutes(targetMinutes)}";
         Progress = HasData ? v.Progress : 0;
         RemainingText = !HasData ? "" : v.TargetReached ? "Target reached" : $"{TimeFormat.Minutes(v.RemainingMinutes)} left";
