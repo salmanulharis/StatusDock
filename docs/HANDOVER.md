@@ -11,7 +11,8 @@ Development of StatusDock alternates between Claude Code and OpenAI Codex. Both 
 - The repository is public. Never add an employer's name or HRM host. The HRM origin default stays empty.
 - Claude usage: never run `claude -p /usage` from Git Bash. MSYS rewrites `/usage` into a path, and that becomes a real, billed model turn. Use PowerShell, or `MSYS_NO_PATHCONV=1`.
 - Codex: never start a model turn, and never resume, interrupt or answer an existing thread to test something. Read quotas only through `account/rateLimits/read`. Test hooks in an isolated `CODEX_HOME` with `hooks/list`.
-- Before a release build, commit (the build embeds the commit hash), then run `build/build-release.ps1`.
+- Before a release build, commit (the build embeds the commit hash), then run `build/build-release.ps1` in a clean clone of that commit. The two architectures can be built at the same time in separate clones.
+- Never open a test prompt on the maintainer's desktop: they may answer it. Start the test process on its own desktop (`CreateDesktop`, `STARTUPINFO.lpDesktop`) and post input only to the prompt it finds there.
 
 ## Where things are
 
@@ -26,7 +27,7 @@ Running the app from source: `dotnet build src/StatusDock.App`, then stop the in
 
 ## Current state (2026-12-28, Claude Code session)
 
-**0.2.1 is approved for release; this commit is its source.**
+**0.2.1 is released** (tag `v0.2.1`, built from commit `5c37777`) and installed on the maintainer's PC. No uncommitted work remains.
 
 What changed: strips on several displays, a lighter background footprint and a smaller install. Measurements and verification: [releases/v0.2.1.md](releases/v0.2.1.md). Design: ARCHITECTURE, "Taskbar status strip" and "Staying light in the background".
 
@@ -49,4 +50,4 @@ Things a future session should know:
 - A real sleep and resume, start after a reboot, physically unplugging a monitor, ARM64 execution.
 - Codex approval → *Waiting* in a real session, and live Codex turn transitions (no Codex chat was open; only simulated).
 
-**Next steps:** maintainer approval, then commit, rebuild and release 0.2.1. The rebuilt files differ from the tested ones only in the embedded commit hash and line endings of `SHA256SUMS.txt`.
+**Next steps:** none pending. Worth doing when possible: the unverified checks above.
