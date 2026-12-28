@@ -27,8 +27,8 @@ Download the latest ZIP from the repository's **Releases** page, extract it, and
 
 | ZIP | For |
 |---|---|
-| `StatusDock-v0.2.0-win-x64.zip` | Most Windows PCs (Intel or AMD) |
-| `StatusDock-v0.2.0-win-arm64.zip` | Windows on ARM |
+| `StatusDock-v0.2.1-win-x64.zip` | Most Windows PCs (Intel or AMD) |
+| `StatusDock-v0.2.1-win-arm64.zip` | Windows on ARM |
 
 | Program in the ZIP | Use it when |
 |---|---|
@@ -39,7 +39,7 @@ The ARM64 ZIP contains the same two programs with an `-arm64` suffix.
 
 Windows SmartScreen may warn that the publisher is unknown, because the builds are **not code-signed**. Choose **More info › Run anyway**. Each release includes `SHA256SUMS.txt` so you can check the download first.
 
-Supported systems: Windows 11, and Windows 10 1809 or later (x64 or ARM64). Version 0.2.0 has been tested on Windows 11 x64. The ARM64 build has not yet been run on ARM hardware.
+Supported systems: Windows 11, and Windows 10 1809 or later (x64 or ARM64). Version 0.2.1 has been tested on Windows 11 x64. The ARM64 build has not yet been run on ARM hardware.
 
 ## First-time setup (about 2 minutes, all steps optional)
 
@@ -83,6 +83,7 @@ In **Settings → OpenAI Codex**, turn on account usage and local session monito
   - **Running:** Claude Code and Codex sessions running right now, together (green ▶; grey ▶ `0` when none). Waiting and idle sessions aren't counted here; the popup and Projects show them.
   - Percentages turn amber from 75 % and red from 90 %. Stale values are dimmed, and missing data shows as a dimmed `—`. The 5-hour windows, reset times and waiting sessions are in the popup and dashboard.
 - **Settings › Taskbar strip** has a live preview and an on/off switch per section. Changes apply at once and are kept across restarts and updates. Hiding a section only changes the strip: monitoring, the popup and the dashboard keep working, and the running count still includes both providers. With every section off the strip hides; the tray icon keeps working. *Compact* or *Expanded* (a label above each value) and the order can be changed there too.
+- **Several monitors:** the strip appears on every display that has a Windows taskbar. *Settings › Taskbar strip › Show on* offers all monitors, the primary one, or the ones you tick. Each strip fits its own taskbar, and the popup opens on the display you use.
 - **Appearance** (*Settings › Taskbar strip › Appearance*): overall scale (75–150 %), text size, Claude and Codex icon sizes (each on its own), attendance dot and running-icon sizes, and Compact / Normal / Spacious spacing. Each slider shows its value, and changes appear at once on the taskbar and in the preview. Sizes too big for your taskbar are reduced to fit its height. *Reset to defaults* resets only the appearance; section switches and order are kept.
 - **Punched out:** when HRM reports you OUT after a punch today, the attendance section is replaced by a steady amber **⚠ OUT** (no badge, no flashing). It is the last thing dropped when space runs out. Missing data and days without punches stay neutral (● —). Worked hours and punch details remain in the popup and dashboard.
 - **When space is short** it shrinks step by step: tighter spacing, then fewer sections (unavailable ones first, then an idle running count, then the last in your order). It hides only when not even one item fits, while a full-screen app is active, while an auto-hide taskbar is hidden, or with a vertical taskbar. *Settings › Taskbar strip* tells you why.
@@ -144,7 +145,7 @@ Everything is set in the dashboard; there are no configuration files to edit.
 | **Connections** | Enable, repair or remove the Claude Code integration; connect or disconnect HRM (address and API key) |
 | **Settings › General** | Launch at sign-in, notifications, theme |
 | **Settings › Taskbar & popup** | Hover delay and popup behaviour |
-| **Settings › Taskbar strip** | Show or hide the strip, live preview, Compact or Expanded, appearance (scale, text and icon sizes, spacing), which sections and in what order |
+| **Settings › Taskbar strip** | Show or hide the strip, which monitors show it, live preview, Compact or Expanded, appearance (scale, text and icon sizes, spacing), which sections and in what order |
 | **Settings › Attendance (HRM)** | Daily target hours, sync interval, attendance notifications |
 | **Settings › Claude usage, Claude Code projects** | Usage alerts and session display options |
 | **Settings › About & updates** | Version and update feed (installed copy only) |
@@ -163,6 +164,7 @@ Command-line switches:
 | Problem | What to do |
 |---|---|
 | The taskbar strip isn't visible | Open *Settings › Taskbar strip*: it says why (no free space, full-screen app, auto-hide or vertical taskbar). Closing a few pinned apps frees space; the strip also hides itself rather than cover anything. |
+| The strip is missing on one monitor | Windows must show a taskbar there: *Windows Settings › Personalisation › Taskbar › Taskbar behaviours › Show my taskbar on all displays*. Then check *Settings › Taskbar strip › Show on*. |
 | The tray icon is missing | Windows 11 hides new icons behind **^** on the taskbar. Drag StatusDock's icon onto the taskbar. |
 | Claude usage says *Unavailable* | Check that *Settings › Claude usage › Keep usage up to date automatically* is on, and that Claude Code is signed in with a claude.ai subscription. Plan usage isn't reported for API-key billing. See [How Claude usage stays up to date](#how-claude-usage-stays-up-to-date). |
 | Sessions show **Busy** instead of Running or Waiting | The Claude Code integration isn't enabled, or the session started before it was. Enable it in *Connections* and start a new Claude Code session. |
@@ -212,7 +214,7 @@ Requirements: the .NET 10 SDK, and Visual Studio 2022 Build Tools with the C++ w
 ```powershell
 dotnet test tests/StatusDock.Core.Tests                                  # unit tests
 powershell -ExecutionPolicy Bypass -File build/build-release.ps1         # x64 + arm64 → dist\
-powershell -ExecutionPolicy Bypass -File build/build-release.ps1 -Version 0.2.0 -Runtimes win-x64
+powershell -ExecutionPolicy Bypass -File build/build-release.ps1 -Version 0.2.1 -Runtimes win-x64
 ```
 
 `dist\` then contains:

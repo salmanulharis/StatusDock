@@ -90,7 +90,23 @@
                                       ToolTip="Compact: one line of values. Expanded: a label above each value (needs more room; falls back to compact)."/>
                         </Grid>
                     </StackPanel>
-                    <TextBlock Text="{Binding Strip.StatusText}" Style="{StaticResource SD.Muted}" Margin="0,6,0,0"/>
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="Show on" Style="{StaticResource SD.Caption}" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="StripMonitorsCombo" Grid.Column="1" ItemsSource="{Binding StripMonitorModes}" DisplayMemberPath="Value" SelectedValuePath="Key"
+                                  SelectedValue="{Binding Settings.TaskbarStripMonitors}" AutomationProperties.Name="Show the strip on"
+                                  ToolTip="Which displays show the strip. Every display uses the same data; nothing is monitored twice."/>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding StripMonitorChoices}" Focusable="False" Margin="200,2,0,0"
+                                  Visibility="{Binding ChoosingStripMonitors, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox Content="{Binding Title}" IsChecked="{Binding IsSelected}" Margin="0,4,0,0"
+                                          ToolTip="If none of the selected displays is connected, the strip is shown on the primary display."/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding StripStatusText}" Style="{StaticResource SD.Muted}" Margin="0,6,0,0" TextWrapping="Wrap" TextTrimming="None"/>
                     <TextBlock Text="Preview" Style="{StaticResource SD.CardTitle}" FontSize="13" Margin="0,14,0,6"/>
                     <!-- Live preview: the same templates and data as the real strip, on a taskbar-coloured background. -->
                     <Border HorizontalAlignment="Left" MinWidth="160" MinHeight="48" Padding="12,4" CornerRadius="6"
@@ -231,7 +247,7 @@
                     <CheckBox Content="Monitor subscription usage" IsChecked="{Binding ClaudeUsageEnabled}"/>
                     <CheckBox Content="Keep usage up to date automatically (runs Claude Code's /usage report locally; no prompt, no tokens)"
                               IsChecked="{Binding ClaudeUsageAutoRefresh}"
-                              ToolTip="Runs 'claude -p /usage' in the background every 3 minutes (every 15 while Windows is locked), when you open StatusDock or press Refresh, and when a window resets. Plan usage is account-wide, so this covers Claude in Cursor, a terminal and the browser. It never sends a prompt to Claude and never reads your Claude login."/>
+                              ToolTip="Runs 'claude -p /usage' in the background every 3 minutes while Claude is in use (every 6 when it isn't, every 15 while Windows is locked), when you open StatusDock or press Refresh, and when a window resets. Plan usage is account-wide, so this covers Claude in Cursor, a terminal and the browser. It never sends a prompt to Claude and never reads your Claude login."/>
                     <CheckBox Content="Notify when a usage window crosses a threshold" IsChecked="{Binding NotifyUsageThresholds}"/>
                     <Grid Style="{StaticResource Row}">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>

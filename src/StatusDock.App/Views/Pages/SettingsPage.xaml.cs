@@ -31,6 +31,7 @@ public partial class SettingsPage : UserControl
         AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, e) =>
         {
             if (e.OriginalSource == SpacingCombo) ApplyAppearance();
+            if (e.OriginalSource == StripMonitorsCombo && IsLoaded && DataContext is MainViewModel vm) vm.RebuildStripMonitors();
             ScheduleSave();
         }));
         // Appearance sliders: the strip and the preview update on every step; saving is debounced (ScheduleSave).
@@ -42,7 +43,11 @@ public partial class SettingsPage : UserControl
             ScheduleSave();
         }));
         AddHandler(LostFocusEvent, new RoutedEventHandler((_, e) => { if (e.OriginalSource is TextBox) ScheduleSave(); }));
-        Loaded += (_, _) => LoadFreeText();
+        Loaded += (_, _) =>
+        {
+            LoadFreeText();
+            (DataContext as MainViewModel)?.RebuildStripMonitors();
+        };
     }
 
     private void LoadFreeText()
@@ -53,7 +58,7 @@ public partial class SettingsPage : UserControl
 
     private void ApplyAppearance()
     {
-        if (IsLoaded && DataContext is MainViewModel vm) vm.Strip.ApplyAppearance(_host.Settings.TaskbarStripAppearance);
+        if (IsLoaded && DataContext is MainViewModel vm) vm.ApplyStripAppearance(_host.Settings.TaskbarStripAppearance);
     }
 
     private void ResetAppearance_Click(object sender, RoutedEventArgs e)

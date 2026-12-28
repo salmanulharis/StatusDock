@@ -31,10 +31,11 @@
 
 Windows has no supported API for drawing text inside the taskbar, so the strip is StatusDock's own small window. It uses no Explorer injection and doesn't modify the taskbar:
 
-- **Window** (`TaskbarStripWindow`): transparent (layered), topmost, non-activating tool window. It spans the free gap and its content is right-aligned against the tray. Fully transparent pixels are click-through, so only the stats themselves take the mouse.
+- **Windows** (`TaskbarStrips`, one `TaskbarStripWindow` per wanted display): transparent (layered), topmost, non-activating tool windows. Each spans its own taskbar's free gap and its content is right-aligned against that taskbar's tray or clock. Fully transparent pixels are click-through, so only the stats themselves take the mouse. All windows show the same view models: a second display adds a window, never a second monitor, request or helper process.
+- **Displays** (`StripMonitors` in Core, unit-tested): all displays with a Windows taskbar, the primary one, or selected ones (stored by device interface path, so they survive restarts and re-ordering). If none of the selected displays is connected, the primary one is used. A taskbar belongs to the display whose docking edge it touches, which stays right for an auto-hidden bar with another display below it. Full screen is judged per display from the window z-order.
 - **Measurement** (`TaskbarProbe`):
-  - Win32 every second (250 ms with an auto-hide taskbar): `Shell_TrayWnd` and `TrayNotifyWnd` rectangles, monitor DPI, auto-hide state (`SHAppBarMessage`), and full-screen state (`SHQueryUserNotificationState`).
-  - UI Automation on a background thread, about every 3 s and soon after any foreground-window change: where the taskbar's own buttons end. Windows 11 draws those in XAML, so Win32 rectangles don't reveal it. About 15 ms per query.
+  - Win32, on notifications (foreground changes, taskbar moves, shell-hook messages, display and setting changes, `TaskbarCreated`) with a 2 s safety tick: `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` and tray rectangles, DPI per monitor, auto-hide state and covering windows.
+  - UI Automation on a background thread, shortly after a window opens or closes, repeated until the layout is steady, and every 30 s as a safety net: where the taskbar's own buttons end, and where the clock starts on secondary taskbars. Windows 11 draws those in XAML, so Win32 rectangles don't reveal it. `UiaReader` calls the native COM API with a cache request. A measurement still costs 10–30 ms of CPU and about 200 pipe operations for two taskbars, so don't run it on a short timer.
 - **Placement** (`StripLayout`, pure and unit-tested): keeps 6 DIPs clear of the buttons and the tray, caps the width at 320 DIPs, and hides for vertical, auto-hidden or missing taskbars and for full-screen apps.
 - **Content** (`TaskbarStripViewModel`, templates in `Themes/Strip.xaml`): four sections, `hrm`, `claude-week`, `codex-week` and `sessions`, built from the same view models as the popup. `sessions` is Claude's live Running count plus Codex foreground threads in `Running`; Waiting and Idle are excluded. The Claude and Codex marks are vector paths bundled in `Strip.xaml` (the Codex mark is filled with the taskbar text brush). The Settings preview uses the same templates and item view models, so it always matches the strip.
 - **Settings** (`AppSettings.TaskbarStripItems`, schema 3): id, order and visibility per section. The one-time migration from schema 2 folds the older items (`claude-5h`, `codex-5h`, `codex-sessions`) into the four sections; a section stays hidden only if every item it replaces was hidden. With no visible section the window hides (`NoSections`).
@@ -42,8 +43,8 @@ Windows has no supported API for drawing text inside the taskbar, so the strip i
 - **Alignment** (`Themes/Strip.xaml`, `StripLook`): every compact section is a fixed-height row (the usable taskbar height in whole DIPs), so all elements centre on one line. Icons are `Stretch="Uniform"` paths sized by height only: they fit the geometry's own bounds, so the padding in the source vectors (the Codex mark's origin was offset) no longer shifts them. Separators have even heights. Values and the ⚠ use `BlockLineHeight` with an even, whole line height, then a whole-DIP, render-only `TranslateTransform` that centres their **rendered** ink. `StripLook.ExactShift` renders the sample glyphs with the strip's settings (`TextFormattingMode.Display`, grayscale, like the transparent strip window) and measures the rows of clearly visible ink. Outline geometry was not enough: hinting moves small digits by a pixel. It also uses ink bounds rather than a weighted centre, so the triangle ⚠ centres like an icon. This is recomputed only when the appearance changes, and the strip log line includes the chosen line heights and shifts.
 - **Fit:** expanded → compact → compact with tighter spacing (dividers 5 DIPs apart instead of 8) → fewer sections (unavailable first, then an idle running count, then the last in the user's order; the punch-out warning is kept). It hides only when one section doesn't fit. The fit is re-evaluated only when the gap or the content changes.
 - **Z-order:** clicking the taskbar raises it above other topmost windows. The strip re-asserts TOPMOST only when the taskbar is actually above it, so it doesn't fight other windows.
-- **Explorer restart:** the taskbar handle is looked up on every tick, and a changed handle triggers a fresh measurement.
-- **Cost:** about 1 % of one core with everything running, measured on the development PC.
+- **Explorer restart:** `TaskbarCreated` and changed handles trigger a new discovery, new hooks and a fresh measurement.
+- **Cost:** the whole app uses about 0.4 s of CPU per minute with two strips (0.7 % of one core), measured on the development PC. See [releases/v0.2.1.md](releases/v0.2.1.md).
 
 ## Session state machine
 
@@ -81,6 +82,17 @@ Each `claude agents` call costs 0.4–1.2 s of CPU in a child process (measured)
 
 It also runs when the popup or dashboard opens.
 
+## Staying light in the background
+
+- **Rendering:** `RenderMode.SoftwareOnly` for the process. Hardware rendering adds about 50 MB and 30 driver threads for a few small static windows. `D3DCompiler_47_cor3.dll` must still ship: WPF loads it anyway.
+- **On demand:** the Fluent theme, popup and dashboard load when first opened. The dashboard is released a minute after closing, the popup after ten. One compacting GC runs after startup and after each release; the working set is never trimmed artificially.
+- **Refresh:** with no window open, only what the tray and strips show is recomputed. Trackers raise `Changed` only for real changes, and state files are written only when dirty.
+- **`claude agents`:** costs about a second of CPU per run. It runs when a session's status file changes and no turn hook already explains the change (`StatusChangeFilter`), plus a safety poll (2–10 min when hooks and the file watcher both work).
+- **Codex:** with no chat open, the monitor waits for a new writer-lock file (15 s fallback). Open chats are still read every 2 s.
+- **Shutdown:** background tasks must not resume on the UI thread (`ConfigureAwait(false)`), because `OnExit` waits for them.
+- **Package:** `LeaveOutUnusedRuntimeFiles` in the app project removes whole runtime files. After changing that list, open every window, on a PC without the Windows Performance Toolkit on its PATH.
+- **Measuring:** `tools/Bench` (`sdbench`) runs the app in a job object and reports CPU, memory, I/O and processes, including helpers that have already exited.
+
 ## Claude plan usage
 
 StatusDock gets usage from Claude Code's documented local `/usage` command:
@@ -104,13 +116,15 @@ Rules (`UsageRefreshPolicy`, `UsageTracker.ApplyReport`):
 
 | Situation | Behaviour |
 |---|---|
-| Normal | Check every 3 min, regardless of local Claude activity, because plan usage is account-wide |
+| Normal | Check every 3 min |
+| Claude not used on this PC since at least 2 min before the last successful check, and no StatusDock window open | Every 6 min. Plan usage is account-wide, so usage from another device can show up to 6 min later |
 | Windows locked | Every 15 min; check immediately on unlock and after resume |
 | Popup or dashboard opened | Check if the values are more than 2 min old |
 | Refresh pressed | Real check now, or right after the 65-s minimum gap; skips the failure backoff |
-| Failure (no report, sign-in problem, safety stop, timeout), or a response already seen | Back off 1, 2, 4, 8, then 15 min; never paused for longer |
+| Failure (no report, sign-in problem, safety stop, timeout), or an older response | Back off 1, 2, 4, 8, then 15 min; never paused for longer |
 | Sign-in file change notification, Claude Code `SessionStart` or network back, while failing | Retry at once (after the minimum gap). The sign-in file is never opened |
-| Response fingerprint (percentages plus exact `resets_at` strings) already seen | Ignored: values and time unchanged. Fingerprints are kept across restarts |
+| Same as the latest response, `resets_at` in whole seconds, no reset passed | "Checked, no change": normal cadence, no failure. Claude Code (seen since 2.1.352) gives no other sign of freshness. The observation time stays; the values count as confirmed (`UsageTracker.ConfirmUnchanged`), but for at most 30 min of local Claude activity |
+| Any other response fingerprint (percentages plus exact `resets_at` strings) already seen | Ignored as a saved copy: values and time unchanged. Fingerprints are kept across restarts |
 | New response | Replaces all usage-report windows. Windows with a newer status-line observation are kept |
 
 Values older than 12 min are shown as stale. The taskbar strip, popup and dashboard all read one `UsageViewModel` built from one `UsageTracker`, so they always show the same values.

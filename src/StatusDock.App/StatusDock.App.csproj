@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -20,8 +20,8 @@
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>embedded</DebugType>
     <PublishReadyToRun>true</PublishReadyToRun>
-    <TieredPGO>true</TieredPGO>
-    <!-- Tray utility: favour a small footprint over GC throughput. -->
+    <!-- Tray utility: favour a small footprint over peak throughput (no profiling instrumentation, no background GC thread). -->
+    <TieredPGO>false</TieredPGO>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
@@ -46,10 +46,36 @@
     <Resource Include="Assets\StatusDock-256.png" />
   </ItemGroup>
 
-  <!-- The bridge executable ships next to StatusDock.exe AND is embedded, so a single-file portable exe can deploy it. -->
+  <!-- The bridge ships next to StatusDock.exe in the installer; only the single-file portable exe embeds it (not both). -->
   <ItemGroup Condition="Exists('$(BridgeDir)statusdock-bridge.exe')">
     <None Include="$(BridgeDir)statusdock-bridge.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="statusdock-bridge.exe" />
-    <EmbeddedResource Include="$(BridgeDir)statusdock-bridge.exe" LogicalName="statusdock-bridge.exe" />
+    <EmbeddedResource Include="$(BridgeDir)statusdock-bridge.exe" LogicalName="statusdock-bridge.exe" Condition="'$(PublishSingleFile)' == 'true'" />
   </ItemGroup>
+
+  <!-- Whole runtime files StatusDock can never use are left out of self-contained builds. Removing them from the runtime pack
+       (not from the output) keeps StatusDock.deps.json and the single-file bundle correct. This is not IL trimming, which WPF
+       doesn't support: every file that is kept is Microsoft's original. No remaining assembly references the managed ones.
+       Test every window after changing this list: WPF also loads assemblies by name (its XAML parser needs the Ribbon one).
+       - themes of Windows XP and 7 (Aero2, AeroLite, Classic and Fluent stay); UI Automation client providers
+       - event log message texts; debugger and dump-analysis support; the alternative garbage collectors; HTTP/3
+       D3DCompiler_47_cor3 must stay: WPF loads it even when rendering in software. A PC with the Windows Performance Toolkit
+       hides its absence, because WPF then finds a copy on the PATH. -->
+  <ItemGroup>
+    <UnusedRuntimeFile Include="PresentationFramework.Luna;PresentationFramework.Royale;PresentationFramework.Aero" />
+    <UnusedRuntimeFile Include="UIAutomationClientSideProviders;System.Diagnostics.EventLog.Messages" />
+    <UnusedRuntimeFile Include="mscordaccore;mscordbi;Microsoft.DiaSymReader.Native.amd64;Microsoft.DiaSymReader.Native.arm64" />
+    <UnusedRuntimeFile Include="clrgc;clrgcexp;msquic" />
+  </ItemGroup>
+  <Target Name="LeaveOutUnusedRuntimeFiles" AfterTargets="ResolveRuntimePackAssets" Condition="'$(SelfContained)' == 'true'">
+    <PropertyGroup>
+      <_UnusedRuntimeFiles>;@(UnusedRuntimeFile);</_UnusedRuntimeFiles>
+    </PropertyGroup>
+    <ItemGroup>
+      <_LeftOut Include="@(RuntimePackAsset)" Condition="$(_UnusedRuntimeFiles.Contains(';%(Filename);')) Or $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore_'))" />
+      <RuntimePackAsset Remove="@(_LeftOut)" />
+      <ReferenceCopyLocalPaths Remove="@(_LeftOut)" />
+    </ItemGroup>
+    <Message Importance="high" Text="Left out of the runtime: @(_LeftOut->'%(Filename)', ', ')" />
+  </Target>
 
 </Project>

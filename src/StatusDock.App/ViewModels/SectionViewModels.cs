@@ -43,7 +43,7 @@ public sealed partial class HrmViewModel : ObservableObject
 
     public sealed record HistoryRow(string Date, string Status, string Worked, string FirstIn, string LastOut, double Progress);
 
-    public void Update(HrmMonitor m, bool configured, int targetMinutes, DateTimeOffset now)
+    public void Update(HrmMonitor m, bool configured, int targetMinutes, DateTimeOffset now, bool details = true)
     {
         IsConfigured = configured;
         var v = m.View();
@@ -78,6 +78,7 @@ public sealed partial class HrmViewModel : ObservableObject
             ? (m.IsStale ? $"Stale · last sync {TimeFormat.Ago(ok, now)}" : $"Synced {TimeFormat.Ago(ok, now)}")
             : configured ? (m.LastError ?? "Waiting for first sync…") : "Add a personal API key in Connections";
 
+        if (!details) return; // punches and history are only shown on the dashboard
         PunchesNote = m.PunchesAvailable == false
             ? "Punch history needs the optional attendance.punches.read scope on your HRM key."
             : m.TodaysPunches is { Count: 0 } ? "No punches recorded today." : "";
@@ -179,7 +180,7 @@ public sealed partial class UsageViewModel : ObservableObject
     /// custom status lines (verified: 0 invocations while hooks fired), so it never reports rate limits.
     /// </param>
     public void Update(UsageTracker u, IEnumerable<Core.Sessions.SessionInfo> sessions, bool integrationInstalled, DateTimeOffset now,
-        bool hooksWithoutStatusLine = false, UsageRefreshInfo? refresh = null)
+        bool hooksWithoutStatusLine = false, UsageRefreshInfo? refresh = null, bool details = true)
     {
         refresh ??= new UsageRefreshInfo(false, null, null, false);
         FiveHour.Update(u.View("five_hour"), now);
@@ -188,6 +189,7 @@ public sealed partial class UsageViewModel : ObservableObject
         {
             FiveHour.Note = Weekly.Note = "Not reported by the Cursor / VS Code chat panel";
         }
+        if (!details) return;
         var views = u.AllViews();
         while (Windows.Count > views.Count) Windows.RemoveAt(Windows.Count - 1);
         for (var i = 0; i < views.Count; i++)
@@ -202,10 +204,10 @@ public sealed partial class UsageViewModel : ObservableObject
         var next = refresh.NextAt is { } n && n > now ? $"{n.ToLocalTime():HH:mm}" : "now";
         var refreshNote = refresh.Running ? " · checking…"
             : refresh.Problem is { } pr ? $" · last check failed: {pr} · next try {next}"
-            : refresh.AutoRefresh ? $" · checked every 3 min, account-wide (next {next})"
+            : refresh.AutoRefresh ? $" · checked every 3 min while Claude is in use, account-wide (next {next})"
             : hooksWithoutStatusLine ? " (updates only while Claude Code runs in a terminal)" : "";
         SourceText = u.LastRateLimitsAt is { } at
-            ? $"Updated {TimeFormat.Ago(at, now)} from {source}{refreshNote}"
+            ? $"Updated {TimeFormat.Ago(at, now)} from {source}{(u.LastUnchangedAt is { } same && same > at ? $" · no change when checked {TimeFormat.Ago(same, now)}" : "")}{refreshNote}"
             : refresh.Running ? "Reading your plan usage from Claude Code (/usage, run locally — no prompt, no tokens)…"
             : refresh.AutoRefresh && refresh.Problem is { } p0 ? $"Unavailable: {p0}"
             : refresh.AutoRefresh ? "Waiting for the first usage report from Claude Code."
@@ -220,7 +222,7 @@ public sealed partial class UsageViewModel : ObservableObject
                     : "Enable the Claude Code integration in Connections to receive usage.";
         Health = u.LastRateLimitsAt is { } lf && refresh.AutoRefresh && refresh.Problem is not null
                 ? new ProviderHealth(ProviderStatus.Stale, "Showing last fetched values", lf)
-            : u.LastRateLimitsAt is { } la && now - la <= u.StaleAfter ? new ProviderHealth(ProviderStatus.Connected, "Live", la)
+            : u.LastRateLimitsAt is { } la && now - u.CurrentAsOf <= u.StaleAfter ? new ProviderHealth(ProviderStatus.Connected, "Live", la)
             : u.LastRateLimitsAt is { } ls ? new ProviderHealth(ProviderStatus.Stale, "Last known values", ls)
             : refresh.AutoRefresh && refresh.Problem is null ? new ProviderHealth(ProviderStatus.Connecting, "Reading usage")
             : refresh.AutoRefresh ? new ProviderHealth(ProviderStatus.Unavailable, "Usage report unavailable")

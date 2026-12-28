@@ -21,10 +21,11 @@ public partial class App : Application
     private TrayIcon _tray = null!;
     private TrayIconRenderer _renderer = null!;
     private MainViewModel _vm = null!;
-    private PopupWindow _popup = null!;
+    private PopupWindow? _popup;
+    private object? _popupOwner;
     private DashboardWindow? _dashboard;
-    private TaskbarStripWindow _strip = null!;
-    private bool _stripRunning;
+    private TaskbarStrips _strips = null!;
+    private readonly TaskbarProbe _probe;
     private DispatcherTimer _uiTimer = null!;
     private DispatcherTimer _hoverTimer = null!;
     private int _refreshQueued;
@@ -32,8 +33,9 @@ public partial class App : Application
 
     private readonly Core.Runtime.RuntimeProfile _profile;
 
-    public App(SingleInstance instance, bool background, Core.Runtime.RuntimeProfile profile)
+    public App(SingleInstance instance, bool background, Core.Runtime.RuntimeProfile profile, TaskbarProbe probe)
     {
+        _probe = probe;
         _instance = instance;
         _background = background;
         _profile = profile;
@@ -51,45 +53,47 @@ public partial class App : Application
         _vm = new MainViewModel(_host, Navigate);
         _vm.ConfirmIntegrationChange = preview =>
         {
+            ThemeService.EnsureWindowTheme();
             var dlg = new IntegrationPreviewWindow(preview);
             if (_dashboard is { IsVisible: true }) dlg.Owner = _dashboard;
             else dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             return dlg.ShowDialog() == true;
         };
-        _popup = new PopupWindow { DataContext = _vm };
-        _popup.Opened += () => { _host.UiVisible = true; RefreshNow(); }; // refreshes sessions and, if older than 2 min, usage
 
         _tray = new TrayIcon();
         _renderer = new TrayIconRenderer();
         _host.Notifier = new NotificationService(_tray, () => _host.Settings, log);
         WireTray();
-        CreateStrip();
 
         _host.StateChanged += QueueRefresh;
         ThemeService.Changed += () => { _lastTrayUpdate = DateTime.MinValue; UpdateTray(); };
+        // Saved values first, then the tray icon and the strips; everything that syncs or starts helpers runs on background tasks.
         _host.Start();
+        _vm.Refresh(details: false);
+        UpdateTray(force: true);
+        CreateStrips();
 
         if (_profile.AllowAutostart)
         {
             try { AutoStart.Refresh(_host.Settings.LaunchAtStartup); } catch (Exception ex) { log.Warn("Autostart", ex); }
             // If StatusDock crashes after running ≥60 s, Windows restarts it (in the background).
             NativeMethods.RegisterApplicationRestart("--background", 0);
+            _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ => UpdateService.RemoveInstalledPackageCopy(log), TaskScheduler.Default);
         }
 
-        _uiTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+        _uiTimer = new DispatcherTimer(DispatcherPriority.Background);
         _uiTimer.Tick += (_, _) => OnUiTick();
+        SetHeartbeat();
         _uiTimer.Start();
 
         _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(1, _host.Settings.HoverDelayMs)) };
         _hoverTimer.Tick += (_, _) => { _hoverTimer.Stop(); OpenPopupFromHover(); };
 
-        _vm.Refresh();
-        UpdateTray(force: true);
         _instance.OnActivationRequested(() => Dispatcher.BeginInvoke(() => Navigate("overview")));
         _instance.OnPopupRequested(() => Dispatcher.BeginInvoke(() =>
         {
-            if (_popup.IsOpen) _popup.HideAnimated();
-            else _popup.ShowAt(_tray.GetIconRect, pinned: true);
+            if (PopupOpen) _popup!.HideAnimated();
+            else ShowPopup(_tray, _tray.GetIconRect, pinned: true);
         }));
 
         if (!_background && (_host.IsFirstRun || _host.Settings.ShowDashboardOnLaunch))
@@ -103,7 +107,7 @@ public partial class App : Application
     {
         _tray.PopupOpen += () =>
         {
-            if (!_host.Settings.HoverOpensPopup || _popup.IsOpen) return;
+            if (!_host.Settings.HoverOpensPopup || PopupOpen) return;
             _hoverTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, _host.Settings.HoverDelayMs));
             _hoverTimer.Start();
         };
@@ -111,40 +115,61 @@ public partial class App : Application
         _tray.Click += () =>
         {
             _hoverTimer.Stop();
-            if (_popup.IsOpen && _popup.IsPinned) _popup.HideAnimated();
-            else _popup.ShowAt(_tray.GetIconRect, pinned: true);
+            TogglePopup(_tray, _tray.GetIconRect);
         };
-        _tray.DoubleClick += () => { _popup.HideAnimated(); Navigate("overview"); };
+        _tray.DoubleClick += () => { _popup?.HideAnimated(); Navigate("overview"); };
         _tray.ContextMenu += ShowContextMenu;
         _tray.BalloonClicked += () => Navigate(_host.Notifier?.LastNavigateTo ?? "overview");
     }
 
     // ------------------------------------------------------------------ taskbar strip
 
-    private void CreateStrip()
+    private void CreateStrips()
     {
-        _strip = new TaskbarStripWindow(_vm, () => _host.Settings.TaskbarStripEnabled) { Log = _host.Log.Info };
-        _strip.HoverOpen += () =>
+        _strips = new TaskbarStrips(_vm, () => _host.Settings, _probe, _host.Log.Info);
+        _strips.HoverOpen += strip =>
         {
-            if (_host.Settings.HoverOpensPopup && !_popup.IsOpen) _popup.ShowAt(_strip.ContentRect, pinned: false);
+            // Hovering another display's strip moves an open hover popup there; a pinned popup stays where it is.
+            if (_host.Settings.HoverOpensPopup && (!PopupOpen || !_popup!.IsPinned && _popupOwner != strip))
+                ShowPopup(strip, strip.ContentRect, pinned: false);
         };
-        _strip.Clicked += () =>
-        {
-            if (_popup.IsOpen && _popup.IsPinned) _popup.HideAnimated();
-            else _popup.ShowAt(_strip.ContentRect, pinned: true);
-        };
-        _strip.RightClicked += ShowContextMenu;
-        _stripRunning = _host.Settings.TaskbarStripEnabled;
-        if (_stripRunning) _strip.Start();
+        _strips.Clicked += strip => TogglePopup(strip, strip.ContentRect);
+        _strips.RightClicked += ShowContextMenu;
+        _vm.ConnectedMonitors = () => _strips.Monitors;
+        _strips.Sync();
     }
 
-    /// <summary>Follows the setting without a restart.</summary>
-    private void SyncStripEnabled()
+    // ------------------------------------------------------------------ popup
+
+    private bool PopupOpen => _popup is { IsOpen: true };
+    private bool WindowOpen => PopupOpen || _dashboard is { IsVisible: true };
+
+    /// <param name="owner">The tray icon or strip it was opened from; the popup opens on that display.</param>
+    private void ShowPopup(object owner, Func<NativeMethods.RECT?> anchor, bool pinned)
     {
-        var want = _host.Settings.TaskbarStripEnabled;
-        if (want == _stripRunning) return;
-        _stripRunning = want;
-        if (want) _strip.Start(); else _strip.Stop();
+        if (_popup is null)
+        {
+            ThemeService.EnsureWindowTheme();
+            _popup = new PopupWindow { DataContext = _vm };
+            _popup.Opened += OnWindowOpened; // refreshes sessions and, if older than 2 min, usage
+        }
+        _popupOwner = owner;
+        _vm.Refresh(); // complete before the first frame is drawn
+        _popup.ShowAt(anchor, pinned);
+    }
+
+    private void TogglePopup(object owner, Func<NativeMethods.RECT?> anchor)
+    {
+        if (PopupOpen && _popup!.IsPinned && _popupOwner == owner) _popup.HideAnimated();
+        else ShowPopup(owner, anchor, pinned: true);
+    }
+
+    private void OnWindowOpened()
+    {
+        _hiddenSince = null;
+        _host.UiVisible = true;
+        SetHeartbeat();
+        RefreshNow();
     }
 
     private void OpenPopupFromHover()
@@ -153,13 +178,14 @@ public partial class App : Application
         // Tolerance of one icon cell: for icons in the ^ overflow flyout Windows can report the rect one row off.
         NativeMethods.GetCursorPos(out var pt);
         if (_tray.GetIconRect() is { } r && !r.Contains(pt, Math.Max(6, Math.Max(r.Width, r.Height)))) return;
-        _popup.ShowAt(_tray.GetIconRect, pinned: false);
+        ShowPopup(_tray, _tray.GetIconRect, pinned: false);
     }
 
     private void ShowContextMenu()
     {
-        _popup.HideAnimated();
-        var menu = new ContextMenu { Placement = PlacementMode.MousePoint };
+        _popup?.HideAnimated();
+        ThemeService.EnsureWindowTheme();
+        var menu = new ContextMenu { Placement = PlacementMode.MousePoint, FontSize = 14 };
         void Add(string header, Action action)
         {
             var item = new MenuItem { Header = header };
@@ -175,7 +201,8 @@ public partial class App : Application
         Add(_host.Settings.TaskbarStripEnabled ? "Hide taskbar strip" : "Show taskbar strip", () =>
         {
             _host.UpdateSettings(s => s.TaskbarStripEnabled = !s.TaskbarStripEnabled);
-            SyncStripEnabled();
+            _strips.Sync();
+            SetHeartbeat();
         });
         menu.Items.Add(new Separator());
         Add("Exit StatusDock", ExitApp);
@@ -223,47 +250,73 @@ public partial class App : Application
     {
         try
         {
-            _vm.Refresh();
+            _vm.Refresh(details: WindowOpen);
             UpdateTray();
+            _strips?.QueueUpdate(); // settings may have changed
         }
         catch (Exception ex) { _host.Log.Warn("UI refresh failed", ex); }
     }
 
-    private int _tick;
-    private int _hiddenTicks;
+    private static readonly TimeSpan DashboardLinger = TimeSpan.FromMinutes(1), PopupLinger = TimeSpan.FromMinutes(10);
+    private DateTime? _hiddenSince;
+    private DateTime _refreshedAt;
+    private bool _startupCleaned;
+    private readonly DateTime _startedAt = DateTime.UtcNow;
 
-    private static void TrimMemory()
+    /// <summary>
+    /// The only periodic UI timer. Live counters tick every second while a window is open. In the background state changes
+    /// arrive as events, so it is just the safety net for the strips and moves the clock-like values on (worked time,
+    /// "stale" marks); with the strips off only the tray icon is left to update.
+    /// </summary>
+    private void SetHeartbeat()
     {
-        GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
-        NativeMethods.K32EmptyWorkingSet(NativeMethods.GetCurrentProcess());
+        var want = TimeSpan.FromSeconds(WindowOpen ? 1 : _host.Settings.TaskbarStripEnabled ? 2 : 15);
+        if (_uiTimer.Interval != want) _uiTimer.Interval = want;
     }
 
     private void OnUiTick()
     {
-        var visible = _popup.IsOpen || (_dashboard?.IsVisible ?? false);
+        var visible = WindowOpen;
         _host.UiVisible = visible;
-        _tick++;
-        SyncStripEnabled();
-        // Live counters tick every second while a window is open; the taskbar strip (always visible) refreshes every
-        // 5 s — state changes from hooks/HRM refresh it immediately anyway; otherwise the tray refreshes every 30 s.
-        var stripShown = _stripRunning && _strip.IsVisible;
-        if (visible || _tick % 30 == 0 || (stripShown && _tick % 5 == 0)) RefreshNow();
-        // Background-only: hand unused pages back to Windows shortly after windows close, then every 10 minutes.
-        if (visible) _hiddenTicks = 0;
-        else if (++_hiddenTicks is 5 or 600) TrimMemory();
-        if (_hiddenTicks >= 600) _hiddenTicks = 6;
+        SetHeartbeat();
+        _strips.Tick();
+        var now = DateTime.UtcNow;
+        if (visible || now - _refreshedAt >= TimeSpan.FromSeconds(_strips.AnyVisible ? 4 : 15))
+        {
+            _refreshedAt = now;
+            RefreshNow();
+        }
+        if (visible) _hiddenSince = null;
+        else ReleaseUnusedWindows(now);
+    }
+
+    /// <summary>
+    /// Gives back what closed windows used: the dashboard after a minute, the popup (opened far more often) after ten. The
+    /// collection runs only when something large was really freed: once after startup and once per released window.
+    /// </summary>
+    private void ReleaseUnusedWindows(DateTime now)
+    {
+        _hiddenSince ??= now;
+        var hidden = now - _hiddenSince.Value;
+        var released = false;
+        if (_dashboard is not null && hidden > DashboardLinger) { _dashboard.Release(); _dashboard = null; released = true; }
+        if (_popup is not null && hidden > PopupLinger) { _popup.Close(); _popup = null; _popupOwner = null; released = true; }
+        if (!_startupCleaned && now - _startedAt > TimeSpan.FromSeconds(12)) _startupCleaned = released = true;
+        // After the window's own shutdown work has run.
+        if (released) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true));
     }
 
     // ------------------------------------------------------------------ navigation
 
     private void Navigate(string page)
     {
-        _popup.HideAnimated();
+        _popup?.HideAnimated();
         if (_dashboard is null)
         {
+            ThemeService.EnsureWindowTheme();
             _dashboard = new DashboardWindow(_vm, CreatePage);
             if (_host.IsDemo) _dashboard.Title = "StatusDock (demo data)";
-            _dashboard.IsVisibleChanged += (_, _) => { if (_dashboard.IsVisible) _host.UiVisible = true; };
+            _dashboard.IsVisibleChanged += (_, e) => { if (e.NewValue is true) OnWindowOpened(); };
         }
         _dashboard.Navigate(page);
         if (!_dashboard.IsVisible) _dashboard.Show();
@@ -289,14 +342,15 @@ public partial class App : Application
     private void ExitApp()
     {
         _uiTimer.Stop();
-        _strip?.Close();
-        _popup.Close();
+        _strips.Dispose();
+        _popup?.Close();
         _dashboard?.Hide();
         Shutdown();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _uiTimer?.Stop();
         try { _host.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3)); } catch { }
         _tray?.Dispose();
         _renderer?.Dispose();

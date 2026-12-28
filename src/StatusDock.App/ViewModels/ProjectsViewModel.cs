@@ -309,10 +309,8 @@ public sealed partial class ProjectsViewModel : ObservableObject
         UpdateProjectCards();
 
         var sessions = t.Sessions;
-        var c = Counts = SessionCounts.From(sessions, now, respondedAsIdle);
+        var c = UpdateCounts(sessions, now, respondedAsIdle);
         ActiveProjects = projects.Count(p => p.LiveSessions > 0);
-        Running = c.Running;
-        Waiting = c.Waiting;
         Responded = c.Responded;
         Idle = c.Idle;
         Unknown = c.Unknown;
@@ -324,8 +322,6 @@ public sealed partial class ProjectsViewModel : ObservableObject
         BackgroundText = bgParts.Count == 0 ? ""
             : string.Join(" · ", bgParts) + " still running" +
               (c.BackgroundTasks > 0 && c.BackgroundReportedAt is { } br ? $" · tasks reported {TimeFormat.Ago(br, now)}" : "");
-        var allRunningUnconfirmed = sessions.Where(s => s.IsLive && s.State == SessionState.Running).All(s => s.HookEvents == 0 && s.Basis == StateBasis.Reconciled);
-        RunningLabel = Running > 0 && allRunningUnconfirmed ? "busy" : "running";
         RunningTooltip = RunningLabel == "busy" ? SessionViewModel.BusyTooltip : "Claude is processing a prompt or running tools.";
         BackgroundLabel = hooksActive ? "background" : "background (needs hooks)";
         BackgroundTooltip = hooksActive
@@ -371,6 +367,30 @@ public sealed partial class ProjectsViewModel : ObservableObject
             })).ToList());
     }
 
+    // Whether a project was waiting for the user when it was first seen. It decides if its card starts expanded, and must not
+    // depend on when a window is first opened.
+    private Dictionary<string, bool> _neededAttention = new(StringComparer.OrdinalIgnoreCase);
+
+    public void NoteProjects(IEnumerable<SessionInfo> claude, IEnumerable<CodexSession> codex)
+    {
+        var seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, waiting) in claude.Select(s => (s.ProjectKey, s.State == SessionState.Waiting))
+                     .Concat(codex.Select(s => (s.Project.Key, s.State == CodexActivity.Waiting))))
+            seen[key] = _neededAttention.TryGetValue(key, out var first) ? first : waiting || seen.GetValueOrDefault(key);
+        _neededAttention = seen;
+    }
+
+    /// <summary>The numbers the tray icon and the strips show; everything else is built only for an open window.</summary>
+    public SessionCounts UpdateCounts(IReadOnlyList<SessionInfo> sessions, DateTimeOffset now, int respondedAsIdle)
+    {
+        var c = Counts = SessionCounts.From(sessions, now, respondedAsIdle);
+        Running = c.Running;
+        Waiting = c.Waiting;
+        var allRunningUnconfirmed = sessions.Where(s => s.IsLive && s.State == SessionState.Running).All(s => s.HookEvents == 0 && s.Basis == StateBasis.Reconciled);
+        RunningLabel = Running > 0 && allRunningUnconfirmed ? "busy" : "running";
+        return c;
+    }
+
     private void UpdateProjectCards()
     {
         IEnumerable<ProjectInfo> source = ProviderFilter switch
@@ -394,7 +414,7 @@ public sealed partial class ProjectsViewModel : ObservableObject
             var vm = _all.FirstOrDefault(x => x.Key.Equals(project.Key, StringComparison.OrdinalIgnoreCase));
             if (vm is null)
             {
-                vm = new ProjectViewModel(project.Key, _open) { IsExpanded = project.NeedsAttention };
+                vm = new ProjectViewModel(project.Key, _open) { IsExpanded = _neededAttention.GetValueOrDefault(project.Key, project.NeedsAttention) };
                 _all.Add(vm);
             }
             vm.Update(project, _projectTime, _respondedAsIdle);

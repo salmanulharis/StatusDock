@@ -6,7 +6,7 @@
         Title="StatusDock" Width="360" SizeToContent="Height"
         WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
         ShowActivated="False" Background="{DynamicResource SD.PopupBackground}"
-        FontFamily="{StaticResource SD.Font}" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontFamily="{StaticResource SD.Font}" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True"
         AutomationProperties.Name="StatusDock summary">
     <Window.Resources>
         <!-- Attendance widget -->

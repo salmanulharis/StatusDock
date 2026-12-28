@@ -5,10 +5,10 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File build/build-release.ps1
-  powershell -ExecutionPolicy Bypass -File build/build-release.ps1 -Version 0.2.0 -Runtimes win-x64
+  powershell -ExecutionPolicy Bypass -File build/build-release.ps1 -Version 0.2.1 -Runtimes win-x64
 #>
 param(
-    [string]$Version = "0.2.0",
+    [string]$Version = "0.2.1",
     [string[]]$Runtimes = @("win-x64", "win-arm64"),
     [switch]$SkipTests
 )
@@ -76,8 +76,9 @@ foreach ($rid in $Runtimes) {
 
 Write-Host "`nArtifacts in $dist" -ForegroundColor Green
 Get-ChildItem $dist -Recurse -File | Select-Object @{n = 'File'; e = { $_.FullName.Substring($dist.Length + 1) } }, @{n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } | Format-Table -AutoSize
-Get-ChildItem $dist -File -Filter *.exe | ForEach-Object {
+$sums = Get-ChildItem $dist -File -Filter *.exe | ForEach-Object {
     $h = Get-FileHash $_.FullName -Algorithm SHA256
     "{0}  {1}" -f $h.Hash.ToLower(), $_.Name
-} | Set-Content (Join-Path $dist "SHA256SUMS.txt")
+}
+[IO.File]::WriteAllText((Join-Path $dist "SHA256SUMS.txt"), ($sums -join "`n") + "`n") # LF, so "sha256sum -c" works too
 

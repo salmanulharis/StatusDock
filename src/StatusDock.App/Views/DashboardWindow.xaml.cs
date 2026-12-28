@@ -8,7 +8,8 @@ using StatusDock.App.Views.Pages;
 
 namespace StatusDock.App.Views;
 
-/// <summary>Full dashboard. Closing hides it to the tray; pages are created lazily and cached.</summary>
+/// <summary>Full dashboard. Closing hides it to the tray; pages are created lazily and cached
+/// until the app releases the hidden window (see <see cref="Release"/>).</summary>
 public partial class DashboardWindow : Window
 {
     private readonly Dictionary<string, FrameworkElement> _pages = new();
@@ -26,7 +27,27 @@ public partial class DashboardWindow : Window
         if (Height > wa.Height - 24) Height = Math.Max(MinHeight, wa.Height - 24);
         if (Width > wa.Width - 24) Width = Math.Max(MinWidth, wa.Width - 24);
         SourceInitialized += (_, _) => ApplyChrome();
-        ThemeService.Changed += () => Dispatcher.BeginInvoke(ApplyChrome);
+        ThemeService.Changed += OnThemeChanged;
+    }
+
+    private void OnThemeChanged() => Dispatcher.BeginInvoke(ApplyChrome);
+
+    private bool _release;
+
+    /// <summary>Closes for real, freeing the window and its pages. Opening the dashboard again creates a new one.</summary>
+    public void Release()
+    {
+        _release = true;
+        Close();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        ThemeService.Changed -= OnThemeChanged;
+        PageHost.Content = null;
+        _pages.Clear();
+        DataContext = null;
+        base.OnClosed(e);
     }
 
     public string CurrentPage { get; private set; } = "";
@@ -60,6 +81,7 @@ public partial class DashboardWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         // Minimize-to-tray behaviour: the app keeps running; Exit is in the tray menu.
+        if (_release) { base.OnClosing(e); return; }
         e.Cancel = true;
         Hide();
     }

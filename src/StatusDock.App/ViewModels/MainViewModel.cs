@@ -11,6 +11,7 @@ using StatusDock.Core.Integration;
 using StatusDock.Core.Providers;
 using StatusDock.Core.Sessions;
 using StatusDock.Core.Settings;
+using StatusDock.Core.Taskbar;
 
 namespace StatusDock.App.ViewModels;
 
@@ -21,6 +22,18 @@ public sealed partial class WidgetViewModel(string id, string title) : Observabl
     [ObservableProperty] private bool _visible = true;
 }
 
+/// <summary>One connected display in Settings.</summary>
+public sealed record MonitorChoiceViewModel(string Id, string Title, bool Selected, Action<string, bool> Choose)
+{
+    private bool _selected = Selected;
+    // Reacts to the value rather than to a click, so it also works from a screen reader.
+    public bool IsSelected
+    {
+        get => _selected;
+        set { if (_selected != value) Choose(Id, _selected = value); }
+    }
+}
+
 /// <summary>Shared state for the popup and the dashboard. Rebuilt from the monitors on change and on a UI tick.</summary>
 public sealed partial class MainViewModel : ObservableObject
 {
@@ -28,6 +41,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Action<string> _navigate;
     private IntegrationStatus? _integration;
     private DateTimeOffset _integrationCheckedAt;
+    private DateTimeOffset _keyCheckedAt;
 
     public MainViewModel(AppHost host, Action<string> navigate)
     {
@@ -75,31 +89,94 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _showTaskbarHint;
     [ObservableProperty] private string _updateText = "";
 
+    // ------------------------------------------------------------------ taskbar strips (one per display, one data source)
+
+    private readonly List<TaskbarStripViewModel> _otherStrips = [];
+    private Action<TaskbarStripViewModel>? _updateStrip;
+    /// <summary>Where the strip is shown, or why not, for every display (Settings).</summary>
+    [ObservableProperty] private string _stripStatusText = "";
+
+    /// <summary>A strip for an additional display. It has its own layout (fit, sizes) but shows the same data as <see cref="Strip"/>.</summary>
+    public TaskbarStripViewModel AddStrip()
+    {
+        var strip = new TaskbarStripViewModel();
+        _otherStrips.Add(strip);
+        _updateStrip?.Invoke(strip);
+        return strip;
+    }
+
+    public void RemoveStrip(TaskbarStripViewModel strip) => _otherStrips.Remove(strip);
+
+    /// <summary>Connected displays, for "Selected monitors". Set by the app shell.</summary>
+    public Func<IReadOnlyList<MonitorDescriptor>>? ConnectedMonitors { get; set; }
+    public ObservableCollection<MonitorChoiceViewModel> StripMonitorChoices { get; } = [];
+    public IReadOnlyList<KeyValuePair<StripMonitorMode, string>> StripMonitorModes { get; } =
+    [
+        new(StripMonitorMode.All, "All monitors"),
+        new(StripMonitorMode.Primary, "Primary monitor only"),
+        new(StripMonitorMode.Selected, "Selected monitors"),
+    ];
+    public bool ChoosingStripMonitors => Settings.TaskbarStripMonitors == StripMonitorMode.Selected;
+
+    public void RebuildStripMonitors()
+    {
+        var monitors = (ConnectedMonitors?.Invoke() ?? []).OrderBy(m => m.DeviceName, StringComparer.OrdinalIgnoreCase).ToList();
+        var chosen = Settings.TaskbarStripSelectedMonitors;
+        // Switching to "Selected" starts from what is shown now: every connected display.
+        if (ChoosingStripMonitors && chosen.Count == 0) chosen.AddRange(monitors.Select(m => m.Id));
+        HrmViewModel.Sync(StripMonitorChoices, monitors.ConvertAll(m =>
+            new MonitorChoiceViewModel(m.Id, Views.TaskbarStrips.Name(m), chosen.Contains(m.Id, StringComparer.OrdinalIgnoreCase), ChooseStripMonitor)));
+        OnPropertyChanged(nameof(ChoosingStripMonitors));
+    }
+
+    private void ChooseStripMonitor(string monitorId, bool selected)
+    {
+        // Displays that are not connected right now keep their place in the list.
+        var chosen = Settings.TaskbarStripSelectedMonitors;
+        chosen.RemoveAll(id => id.Equals(monitorId, StringComparison.OrdinalIgnoreCase));
+        if (selected) chosen.Add(monitorId);
+        _host.SaveSettings();
+    }
+
+    public void ApplyStripAppearance(StripAppearance appearance)
+    {
+        Strip.ApplyAppearance(appearance);
+        foreach (var s in _otherStrips) s.ApplyAppearance(appearance);
+    }
+
     // ------------------------------------------------------------------ refresh
 
-    public void Refresh()
+    public void Refresh() => Refresh(details: true);
+
+    /// <param name="details">False while only the tray icon and the strips are on screen: skips everything that only the popup
+    /// and the dashboard show (project cards, history, connection texts, settings and registry checks).</param>
+    public void Refresh(bool details)
     {
         var now = DateTimeOffset.Now;
         var s = _host.Settings;
         NowText = now.ToString("ddd d MMM · HH:mm");
 
-        if (_integration is null || now - _integrationCheckedAt > TimeSpan.FromSeconds(10))
+        if (details || now - _keyCheckedAt > TimeSpan.FromMinutes(5))
+        {
+            _keyCheckedAt = now;
+            HrmHasKey = _host.HrmHasKey;
+        }
+        if (details && (_integration is null || now - _integrationCheckedAt > TimeSpan.FromSeconds(10)))
         {
             try { _integration = _host.IntegrationStatus(); } catch { _integration = null; }
             _integrationCheckedAt = now;
-            HrmHasKey = _host.HrmHasKey;
             // Shown until dismissed, and hidden automatically once the user has put the icon on the taskbar.
             ShowTaskbarHint = !s.TaskbarHintDismissed && TrayVisibility.IsIconOnTaskbar() != true;
         }
         var installed = _integration?.HooksInstalled == true;
 
-        Hrm.Update(_host.Hrm, s.HrmEnabled && HrmHasKey, s.HrmTargetMinutes, now);
+        Hrm.Update(_host.Hrm, s.HrmEnabled && HrmHasKey, s.HrmTargetMinutes, now, details);
         var statusLineInstalled = _integration?.StatusLine is StatusLineMode.Ours or StatusLineMode.OursChained;
         var hooksWithoutStatusLine = statusLineInstalled && _host.LastHookAt is { } lh && now - lh < TimeSpan.FromHours(12)
                                      && _host.LastStatusLineAt is null;
         Usage.Update(_host.Usage, _host.Tracker.Sessions, installed || statusLineInstalled, now, hooksWithoutStatusLine,
             new UsageRefreshInfo(_host.UsageAutoRefreshAvailable, _host.UsageLastAttemptAt, _host.UsageProblem, _host.UsageRefreshRunning,
-                _host.UsageNextAt, _host.UsageConsecutiveFailures));
+                _host.UsageNextAt, _host.UsageConsecutiveFailures), details);
 
         var cli = _host.Cli;
         var projectsHealth = cli.Selected is null && cli.LastError is not null && _host.LastHookAt is null
@@ -110,6 +187,14 @@ public sealed partial class MainViewModel : ObservableObject
             ? $"Live events from Claude Code hooks, reconciled with 'claude agents'{(cli.LastSuccessAt is { } t ? $" ({TimeFormat.Ago(t, now)})" : "")}."
             : "Using 'claude agents' only — enable the Claude Code integration in Connections for immediate updates and waiting/permission detection.";
         var codexSessions = _host.IsDemo ? DemoData.CodexSessions(now) : _host.CodexSessions.Sessions;
+        Projects.NoteProjects(_host.Tracker.Sessions, codexSessions);
+        if (!details)
+        {
+            ShowCodex = CodexShown;
+            Projects.UpdateCounts(_host.Tracker.Sessions, now, s.RespondedShownAsIdleAfterMinutes);
+            UpdateStrips(s, codexSessions, now);
+            return;
+        }
         RefreshCodexDisplay(now, codexSessions);
         Projects.Update(_host.Tracker, now, s.RespondedShownAsIdleAfterMinutes, src, projectsHealth, installed, codexSessions);
 
@@ -161,8 +246,15 @@ public sealed partial class MainViewModel : ObservableObject
             OverallBrush = Palette.Waiting;
             ShowSetup = false;
         }
-        Strip.Update(s, Hrm, Usage, Projects, s.HrmEnabled && HrmHasKey, ShowCodex,
-            _host.IsDemo ? DemoData.CodexUsage(now) : _host.CodexUsage.Usage, codexSessions, now);
+        UpdateStrips(s, codexSessions, now);
+    }
+
+    private void UpdateStrips(AppSettings s, IReadOnlyList<Core.Codex.CodexSession> codexSessions, DateTimeOffset now)
+    {
+        var usage = _host.IsDemo ? DemoData.CodexUsage(now) : _host.CodexUsage.Usage;
+        _updateStrip = strip => strip.Update(s, Hrm, Usage, Projects, s.HrmEnabled && HrmHasKey, ShowCodex, usage, codexSessions, now);
+        _updateStrip(Strip);
+        foreach (var strip in _otherStrips) _updateStrip(strip);
     }
 
     public void InvalidateIntegration() => _integration = null;
@@ -292,7 +384,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void RescanClaude()
     {
         _host.RequestCliRefresh(force: true);
-        _ = _host.Cli.SelectAsync(CancellationToken.None, force: true).ContinueWith(_ => Application.Current.Dispatcher.BeginInvoke(Refresh));
+        _ = _host.Cli.SelectAsync(CancellationToken.None, force: true).ContinueWith(_ => Application.Current.Dispatcher.BeginInvoke(() => Refresh()));
     }
 
     public async Task ConnectHrmAsync(string origin, string key)

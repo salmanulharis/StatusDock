@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="StatusDock" Width="1080" Height="720" MinWidth="760" MinHeight="520"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource SD.Background}"
-        FontFamily="{StaticResource SD.Font}" UseLayoutRounding="True"
+        FontFamily="{StaticResource SD.Font}" FontSize="14" UseLayoutRounding="True"
         Icon="/Assets/StatusDock.ico">
     <Grid>
         <Grid.ColumnDefinitions>

@@ -111,29 +111,40 @@ public static class BridgeDeployer
 
     public static bool Deploy(AppPaths paths, ILog log)
     {
-        // Prefer the file shipped next to StatusDock.exe (installer); fall back to the embedded copy (single-file portable).
-        byte[]? bytes = null;
-        var src = SourcePath();
-        if (src is not null) bytes = File.ReadAllBytes(src);
-        else
-        {
-            using var res = typeof(BridgeDeployer).Assembly.GetManifestResourceStream("statusdock-bridge.exe");
-            if (res is not null)
-            {
-                using var ms = new MemoryStream();
-                res.CopyTo(ms);
-                bytes = ms.ToArray();
-            }
-        }
-        if (bytes is null) { log.Warn("Bridge executable not available in this build"); return File.Exists(paths.BridgeExe); }
+        lock (Gate) return DeployCore(paths, log);
+    }
 
+    private static readonly object Gate = new();
+
+    /// <summary>The file shipped next to StatusDock.exe (installer), or the embedded copy (single-file portable).</summary>
+    private static Stream? OpenSource() => SourcePath() is { } p
+        ? new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read)
+        : typeof(BridgeDeployer).Assembly.GetManifestResourceStream("statusdock-bridge.exe");
+
+    private static bool SameContent(Stream source, string file)
+    {
+        if (!File.Exists(file)) return false;
+        using var other = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (other.Length != source.Length) return false;
+        byte[] a = new byte[32 * 1024], b = new byte[32 * 1024];
+        int n;
+        while ((n = source.ReadAtLeast(a, a.Length, throwOnEndOfStream: false)) > 0)
+            if (other.ReadAtLeast(b, n, throwOnEndOfStream: false) < n || !a.AsSpan(0, n).SequenceEqual(b.AsSpan(0, n))) return false;
+        return true;
+    }
+
+    private static bool DeployCore(AppPaths paths, ILog log)
+    {
         try
         {
+            using var source = OpenSource();
+            if (source is null) { log.Warn("Bridge executable not available in this build"); return File.Exists(paths.BridgeExe); }
             var dst = paths.BridgeExe;
-            if (File.Exists(dst) && File.ReadAllBytes(dst).AsSpan().SequenceEqual(bytes)) return true;
+            if (SameContent(source, dst)) return true;
             Directory.CreateDirectory(paths.BinDir);
             var tmp = dst + ".new";
-            File.WriteAllBytes(tmp, bytes);
+            source.Position = 0;
+            using (var file = File.Create(tmp)) source.CopyTo(file);
             File.Move(tmp, dst, true); // atomic replace; a running bridge keeps its old image
             log.Info("Bridge deployed to " + dst);
             return true;

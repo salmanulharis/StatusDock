@@ -356,8 +356,10 @@ public sealed class SessionTracker
     {
         var now = _clock.Now;
         var transitions = new List<SessionTransition>();
+        int before, after;
         lock (_gate)
         {
+            before = _sessions.Count;
             foreach (var s in _sessions.Values)
             {
                 if (!s.IsLive || s.Pid is null) continue;
@@ -369,8 +371,10 @@ public sealed class SessionTracker
                 }
             }
             Prune(now);
+            after = _sessions.Count;
         }
-        Publish(transitions);
+        // This runs every few seconds: only a real change may refresh the UI and rewrite the state file.
+        if (transitions.Count > 0 || before != after) Publish(transitions);
     }
 
     // ---------------------------------------------------------------- persistence
@@ -380,7 +384,7 @@ public sealed class SessionTracker
         lock (_gate)
         {
             var dto = new PersistedState(_sessions.Values.ToList(), _activity.ToList());
-            return JsonSerializer.Serialize(dto, JsonDefaults.Options);
+            return JsonSerializer.Serialize(dto, JsonDefaults.Compact);
         }
     }
 

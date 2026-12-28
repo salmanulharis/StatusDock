@@ -77,6 +77,9 @@ public static class JsonDefaults
         AllowTrailingCommas = true,
     };
 
+    /// <summary>For state files nobody edits by hand (about 30 % smaller).</summary>
+    public static readonly JsonSerializerOptions Compact = new(Options) { WriteIndented = false };
+
     public static readonly JsonDocumentOptions DocumentOptions = new()
     {
         CommentHandling = JsonCommentHandling.Skip,

@@ -2,6 +2,26 @@
 
 All notable changes to StatusDock are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-28
+
+### Added
+
+- **Taskbar strip on every monitor.** *Settings › Taskbar strip › Show on*: all monitors (default), primary only, or selected ones. Each strip has its own placement, free space and scaling; the popup opens on the display you use; a full-screen app hides only its own display's strip.
+
+### Changed
+
+- **Much lighter in the background:** about half the private memory, two thirds less CPU and a third of the threads. Details and measurements are in the [v0.2.1 notes](docs/releases/v0.2.1.md).
+- Smaller installer, and about 37 % less disk space once installed. The installer's leftover package copy is removed after the first start.
+- The update prompt now selects **No** by default, so a stray Enter or Space can't start an update.
+- Claude usage is checked every 6 minutes instead of 3 while Claude isn't used on this PC and no StatusDock window is open.
+
+### Fixed
+
+- **Claude usage was treated as failed when it simply hadn't changed.** Recent Claude Code versions (seen since 2.1.352) report reset times in whole seconds, so an unchanged answer looked like an old saved copy. StatusDock then checked less and less often, showed a false "couldn't reach the usage service" message and dimmed the values.
+- Exiting took 3 seconds because shutdown waited for itself.
+- The state file was rewritten every minute even when nothing had changed.
+- `SHA256SUMS.txt` now also works with `sha256sum -c`.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

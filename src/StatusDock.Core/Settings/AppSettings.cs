@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StatusDock.Core.Common;
+using StatusDock.Core.Taskbar;
 
 namespace StatusDock.Core.Settings;
 
@@ -52,6 +53,10 @@ public sealed class AppSettings
     public static readonly string[] StripItemIds = ["hrm", "claude-week", "codex-week", "sessions"];
     /// <summary>Sizes and spacing of the strip (Settings → Taskbar strip → Appearance).</summary>
     public StripAppearance TaskbarStripAppearance { get; set; } = new();
+    /// <summary>Displays that show the strip. All = every display that has a Windows taskbar.</summary>
+    public StripMonitorMode TaskbarStripMonitors { get; set; } = StripMonitorMode.All;
+    /// <summary>Display ids for <see cref="StripMonitorMode.Selected"/>; disconnected displays stay listed.</summary>
+    public List<string> TaskbarStripSelectedMonitors { get; set; } = [];
 
 
     // HRM
@@ -129,6 +134,9 @@ public sealed class AppSettings
         foreach (var id in new[] { "hrm", "claude-usage", "projects" })
             if (Widgets.All(w => w.Id != id)) Widgets.Add(new WidgetSetting { Id = id, Visible = true });
         TaskbarStripItems ??= [];
+        if (!Enum.IsDefined(TaskbarStripMonitors)) TaskbarStripMonitors = StripMonitorMode.All;
+        TaskbarStripSelectedMonitors = (TaskbarStripSelectedMonitors ?? []).Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         TaskbarStripAppearance = (TaskbarStripAppearance ?? new()).Normalize();
         if (SchemaVersion < 3)
         {

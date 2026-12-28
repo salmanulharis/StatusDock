@@ -84,10 +84,12 @@ public sealed partial class MainViewModel
         }
     }
 
+    private bool CodexShown => _host.IsDemo || CodexCanConfigure && (Settings.CodexUsageEnabled || Settings.CodexSessionsEnabled);
+
     private void RefreshCodexDisplay(DateTimeOffset now, IReadOnlyList<CodexSession> sessions)
     {
         var demo = _host.IsDemo; // invented Codex data; the demo never starts or reads Codex
-        ShowCodex = demo || CodexCanConfigure && (Settings.CodexUsageEnabled || Settings.CodexSessionsEnabled);
+        ShowCodex = CodexShown;
         var monitor = _host.CodexUsage;
         var snapshot = demo ? DemoData.CodexUsage(now) : CodexCanConfigure && Settings.CodexUsageEnabled ? monitor.Usage : null;
         CodexConnection = demo ? "Demo data" : !Settings.CodexUsageEnabled || !CodexCanConfigure ? "Usage monitoring disabled" : monitor.Status;

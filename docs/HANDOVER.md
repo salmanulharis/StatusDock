@@ -24,23 +24,29 @@ Development of StatusDock alternates between Claude Code and OpenAI Codex. Both 
 
 Running the app from source: `dotnet build src/StatusDock.App`, then stop the installed instance (single-instance lock) and start `src/StatusDock.App/bin/Debug/net10.0-windows/StatusDock.exe`. It uses the same real data folder as the installed app.
 
-## Current state (2026-12-07, Claude Code session)
+## Current state (2026-12-28, Claude Code session)
 
-**v0.2.0 released** (approved by the maintainer): code commit `8008bc6`, release binaries built from it, tag `v0.2.0` on the docs commit that follows. GitHub release with x64/ARM64 installers, portable EXEs, ZIPs, release notes and `SHA256SUMS.txt`. Installed locally with `StatusDock-Setup.exe` over 0.1.4 (Velopack, `%LOCALAPPDATA%\StatusDock`), running on the real profile; the sign-in entry points to the installed app. Results: [releases/v0.2.0.md](releases/v0.2.0.md).
+**0.2.1 is approved for release; this commit is its source.**
 
-History: Codex drafted the integration on 2026-12-07; Claude Code reviewed and completed it, then redesigned the taskbar strip (four sections, per-section switches, appearance settings, pixel alignment). Details of each fix are in the release notes and in ARCHITECTURE ("Codex integration", "Alignment").
+What changed: strips on several displays, a lighter background footprint and a smaller install. Measurements and verification: [releases/v0.2.1.md](releases/v0.2.1.md). Design: ARCHITECTURE, "Taskbar status strip" and "Staying light in the background".
 
 Things a future session should know:
 
-- Settings schema 3 (`taskbarStripItems`: `hrm`, `claude-week`, `codex-week`, `sessions`; `taskbarStripAppearance`). The strip templates live in `Themes/Strip.xaml` and are shared with the Settings preview; one `StripLook` drives both.
+- `TaskbarStrips` owns all strip windows and Windows notifications. `TaskbarStripWindow` only places one strip. `vm.Strip` is the primary display's strip and the Settings preview.
+- WPF fixes its default font size at first use: 14 with Fluent loaded, otherwise 12. Fluent now loads late, so new windows and menus must set `FontSize="14"`.
+- `MainViewModel.Refresh(details: false)` is the background path. Anything the tray or strip shows must be computed there.
+- Don't remove more runtime files without opening every window. WPF needs `System.Windows.Controls.Ribbon` and `D3DCompiler_47_cor3` although nothing references them, and the Windows Performance Toolkit on a developer's PATH hides a missing D3DCompiler.
+- Claude Code (seen since 2.1.352) reports `resets_at` in whole seconds, so unchanged usage repeats the previous fingerprint. `UsageTracker.ConfirmUnchanged` accepts that as a successful check. Don't treat it as a failure again.
+- To test Codex sessions without Codex: run `CodexSessionMonitor` with `CODEX_HOME` set to an invented folder and let a helper named `codex.exe` hold the `.lock` file.
+- Closing Explorer for a test: an open folder window keeps an `explorer.exe` alive without a taskbar. Check for `Shell_TrayWnd`, not for the process.
 - `ThemeService.Apply` must stay a no-op when the theme is unchanged (otherwise the Settings page re-templates and saves in a loop).
-- Text centring measures rendered glyphs (`StripLook.ExactShift`, Display formatting). When checking alignment with screenshots, stop the real app first: the demo strip and the real one overlap next to the tray.
-- Settings backups from this work: `StatusDock.Data\data\backups\settings.before-*.json`.
+- Text centring measures rendered glyphs (`StripLook.ExactShift`). For strip screenshots, stop the real app first: the demo and real strips overlap.
+- Never install a test package with another `packId`: its uninstall hook deletes the real `StatusDock.Data`.
+- Settings backups: `StatusDock.Data\data\backups\settings.before-*.json`.
 
-**Not verified yet (need the maintainer):**
+**Not verified yet (need the maintainer or other hardware):**
 
-- Codex approval → *Waiting* in a real session: enable the hooks (Codex usage → Preview enable or repair → confirm), trust them in Codex (`/hooks`), then trigger an approval prompt.
-- Live Codex turn transitions (In progress → Responded → Idle) and the combined ▶ count on the final build: just use Codex normally while StatusDock runs.
-- Other display scale factors (only 100 % tested), sleep/resume and token renewal, ARM64 execution.
+- A real sleep and resume, start after a reboot, physically unplugging a monitor, ARM64 execution.
+- Codex approval → *Waiting* in a real session, and live Codex turn transitions (no Codex chat was open; only simulated).
 
-**Next steps:** the maintainer runs the Codex checks above; fix anything found in a 0.2.1.
+**Next steps:** maintainer approval, then commit, rebuild and release 0.2.1. The rebuilt files differ from the tested ones only in the embedded commit hash and line endings of `SHA256SUMS.txt`.

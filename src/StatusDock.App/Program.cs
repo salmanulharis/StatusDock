@@ -53,9 +53,16 @@ public static class Program
         using var instance = SingleInstance.TryAcquire(popupRequest: args.Contains("--popup"), name: profile.InstanceName);
         if (instance is null) return 0; // another instance was asked to show itself
 
+        // StatusDock draws a few small, mostly static windows. Hardware rendering would load the whole graphics driver
+        // (about 100 MB and 30 threads) into a background app; software rendering looks identical here.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+        // Measure the taskbars while WPF starts, so the strips can appear as soon as the first frame is ready.
+        var probe = new Interop.TaskbarProbe();
+        probe.MeasureContentAsync(Interop.TaskbarProbe.FindTaskbars());
+
         try
         {
-            var app = new App(instance, background: args.Contains("--background"), profile);
+            var app = new App(instance, background: args.Contains("--background"), profile, probe);
             app.InitializeComponent();
             return app.Run();
         }

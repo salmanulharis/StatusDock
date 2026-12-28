@@ -31,7 +31,8 @@ public sealed class AppHost : IAsyncDisposable
     private readonly HttpClient _http;
     private Timer? _livenessTimer;
     private Timer? _saveTimer;
-    private volatile bool _dirty;
+    private bool _sessionsDirty, _usageDirty, _hrmDirty; // set from any thread, consumed in Save
+    private readonly object _saveGate = new();
     private DateTimeOffset _lastCliRun = DateTimeOffset.MinValue;
 
     public AppHost(RuntimeProfile profile, ILog log)
@@ -142,16 +143,19 @@ public sealed class AppHost : IAsyncDisposable
         Paths.EnsureCreated();
         RestoreState();
         // Demo: no bridge copy and no pipe listener, so real Claude Code hook events can never reach a demo.
-        BridgeAvailable = Profile.AllowBridge && BridgeDeployer.Deploy(Paths, Log);
         if (IsDemo) Usage.ApplyStatusLine(DemoData.RateLimits(), DateTimeOffset.Now);
 
-        Tracker.Changed += () => { _dirty = true; StateChanged?.Invoke(); };
+        Tracker.Changed += () => { _sessionsDirty = true; StateChanged?.Invoke(); };
         Tracker.Transition += OnSessionTransition;
-        Usage.Changed += () => { _dirty = true; StateChanged?.Invoke(); };
-        Hrm.Changed += () => { _dirty = true; StateChanged?.Invoke(); };
+        Usage.Changed += () => { _usageDirty = true; StateChanged?.Invoke(); };
+        Hrm.Changed += () => { _hrmDirty = true; StateChanged?.Invoke(); };
         Hrm.Notify += OnHrmEvent;
         Bridge.Received += OnBridgeMessage;
-        if (Profile.AllowBridge) Bridge.Start();
+        if (Profile.AllowBridge)
+        {
+            Bridge.Start();
+            _ = Task.Run(() => BridgeAvailable = BridgeDeployer.Deploy(Paths, Log)); // compares two files: not on the UI thread
+        }
 
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -165,7 +169,7 @@ public sealed class AppHost : IAsyncDisposable
             Hrm.Tick();
             EvaluateUsageAlerts();
         }), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
-        _saveTimer = new Timer(_ => { if (_dirty) SafeRun(SaveState); }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+        _saveTimer = new Timer(_ => { SafeRun(SaveState); }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
 
         if (!IsDemo)
         {
@@ -197,7 +201,8 @@ public sealed class AppHost : IAsyncDisposable
         SaveState();
         Bridge.Dispose();
         _http.Dispose();
-        await _codexTasks;
+        // Not on the caller's context: the UI thread waits for this method, so resuming there would always time out.
+        await _codexTasks.ConfigureAwait(false);
     }
 
     // ================================================================ settings
@@ -208,6 +213,7 @@ public sealed class AppHost : IAsyncDisposable
         Settings.Normalize();
         Settings.Save(Paths.SettingsFile);
         ApplySettingsToMonitors();
+        WakeUsage(); // a changed switch takes effect at once
         if (Profile.AllowAutostart)
             try { AutoStart.Refresh(Settings.LaunchAtStartup); } catch (Exception ex) { Log.Warn("Autostart update failed", ex); }
         StateChanged?.Invoke();
@@ -324,6 +330,7 @@ public sealed class AppHost : IAsyncDisposable
         if (sessions.Any(s => s.PendingIdleSince is not null)) d = TimeSpan.FromSeconds(5);   // confirming a possible interrupt
         // Status changes trigger an immediate reconcile through the session watcher (or hooks), so polling is only a
         // safety net for missed events.
+        else if (hooksActive && SessionWatcherActive) d = TimeSpan.FromSeconds(busy ? 120 : live ? 300 : 600); // two independent signals
         else if (hooksActive || SessionWatcherActive) d = TimeSpan.FromSeconds(busy ? 60 : live ? 180 : 300);
         else d = TimeSpan.FromSeconds(busy ? 30 : live ? 60 : 120);
         // Without hooks the CLI is the only signal: refresh faster while the user is actually looking.
@@ -373,9 +380,24 @@ public sealed class AppHost : IAsyncDisposable
 
     private void OnClaudeSessionFileChanged(string name)
     {
+        int? session = int.TryParse(name.AsSpan(0, Math.Max(0, name.IndexOf('.'))), out var p) ? p : null;
         // The usage report's own short-lived session file is not a user session.
-        if (Cli.UsageProbePid is { } pid && name.StartsWith(pid + ".", StringComparison.Ordinal)) return;
-        try { _cliWake.Release(); } catch (SemaphoreFullException) { }
+        if (session is not null && session == Cli.UsageProbePid) return;
+        var at = DateTimeOffset.Now;
+        if (session is not { } known) { WakeCli(); return; }
+        // The hook for the same moment usually arrives just before or after: then there is nothing left to ask.
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(StatusChangeFilter.Window);
+            if (!_statusChanges.IsExplained(known, at)) WakeCli();
+        });
+    }
+
+    private readonly StatusChangeFilter _statusChanges = new();
+
+    private void WakeCli()
+    {
+        try { _cliWake.Release(); } catch (Exception ex) when (ex is SemaphoreFullException or ObjectDisposedException) { }
     }
 
     // ================================================================ Claude usage (local /usage report)
@@ -406,7 +428,7 @@ public sealed class AppHost : IAsyncDisposable
     }
 
     private UsageRefreshPolicy.Inputs UsageInputs(DateTimeOffset now) => new(now, UsageLastAttemptAt, _usageFailures,
-        Usage.LastRateLimitsAt, UiVisible, Usage.EarliestResetAt, _sessionLocked, _usageManualAt);
+        Usage.LastCheckedAt, UiVisible, Usage.EarliestResetAt, _sessionLocked, _usageManualAt, Tracker.LastClaudeActivityAt);
 
     /// <summary>When the next usage check is planned (for display).</summary>
     public DateTimeOffset? UsageNextAt => UsageAutoRefreshAvailable ? _usagePolicy.NextPlanned(UsageInputs(DateTimeOffset.Now)) : null;
@@ -425,9 +447,10 @@ public sealed class AppHost : IAsyncDisposable
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { Log.Warn("Usage refresh crashed", ex); }
-            // Wake at the planned time (at most every 15 s to notice resets, unlocks and settings changes).
-            var wait = TimeSpan.FromSeconds(15);
-            // (a planned time that's already due or less than a second away gets a short wait, not the full 15 s)
+            // Sleep until the planned time. Unlocks, settings changes, new activity, opened windows and Refresh wake the loop;
+            // the one-minute cap covers a changed system clock.
+            var wait = TimeSpan.FromMinutes(1);
+            // (a planned time that's already due or less than a second away gets a short wait)
             if (UsageNextAt is { } next && next - DateTimeOffset.Now is var d && d < wait)
                 wait = d > TimeSpan.Zero ? d + TimeSpan.FromMilliseconds(200) : TimeSpan.FromMilliseconds(500);
             try { await _usageWake.WaitAsync(wait, ct); }
@@ -453,6 +476,12 @@ public sealed class AppHost : IAsyncDisposable
                     UsageProblem = null;
                     EvaluateUsageAlerts();
                     Log.Info($"Claude usage refreshed ({reason}; {took.TotalSeconds:0.0} s)");
+                }
+                else if (Usage.ConfirmUnchanged(result.Windows, result.Fingerprint, result.Windows[0].ObservedAt, Tracker.LastClaudeActivityAt))
+                {
+                    _usageFailures = 0;
+                    UsageProblem = null;
+                    Log.Info($"Claude usage checked, no change ({reason}; {took.TotalSeconds:0.0} s)");
                 }
                 else
                 {
@@ -547,6 +576,7 @@ public sealed class AppHost : IAsyncDisposable
                 if (!Settings.ProjectsEnabled) return;
                 var m = HookMessage.FromJson(e.Data, e.At, e.Pid, e.PidStart);
                 if (m is null || Settings.IsExcluded(m.Cwd) || IsProbeDir(m.Cwd)) return;
+                _statusChanges.OnHook(m.Pid, m.EventName, DateTimeOffset.Now);
                 Tracker.ApplyHook(m);
                 if (m.EventName is "Stop" or "StopFailure") WakeUsage(); // usage may have changed (the policy decides)
                 // SessionEnd/Stop can race with the CLI; a quick reconcile settles the state.
@@ -611,6 +641,7 @@ public sealed class AppHost : IAsyncDisposable
 
     private void OnHrmEvent(HrmEvent e)
     {
+        _hrmDirty = true; // the cache remembers which notifications were already shown today
         var s = Settings;
         var (enabled, title, category) = e.Kind switch
         {
@@ -682,12 +713,24 @@ public sealed class AppHost : IAsyncDisposable
     {
         try
         {
-            AtomicFile.WriteAllText(Paths.SessionsFile, Tracker.Serialize());
-            AtomicFile.WriteAllText(Path.Combine(Paths.DataDir, "claude-usage-state.json"), Usage.Serialize());
-            if (Hrm.HasData) AtomicFile.WriteAllText(Paths.HrmCacheFile, Hrm.Serialize());
-            _dirty = false;
+            lock (_saveGate)
+            {
+                // Each file is written only when its own data changed. The flag is cleared first, so a change that arrives
+                // while saving is saved next time; a failed write sets it again.
+                Save(ref _sessionsDirty, Paths.SessionsFile, Tracker.Serialize);
+                Save(ref _usageDirty, Path.Combine(Paths.DataDir, "claude-usage-state.json"), Usage.Serialize);
+                if (Hrm.HasData) Save(ref _hrmDirty, Paths.HrmCacheFile, Hrm.Serialize);
+            }
         }
         catch (Exception ex) { Log.Warn("Saving state failed", ex); }
+    }
+
+    private static void Save(ref bool dirty, string file, Func<string> serialize)
+    {
+        if (!Volatile.Read(ref dirty)) return;
+        Volatile.Write(ref dirty, false);
+        try { AtomicFile.WriteAllText(file, serialize()); }
+        catch { Volatile.Write(ref dirty, true); throw; }
     }
 
     private void SafeRun(Action a)

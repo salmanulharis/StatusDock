@@ -7,7 +7,7 @@ public readonly record struct PxRect(int Left, int Top, int Right, int Bottom)
     public int Height => Bottom - Top;
 }
 
-/// <summary>What is known about the primary (tray-hosting) taskbar right now.</summary>
+/// <summary>What is known about one display's taskbar right now (each display has its own).</summary>
 public sealed record TaskbarSnapshot(
     PxRect Taskbar,
     PxRect Monitor,
@@ -17,7 +17,7 @@ public sealed record TaskbarSnapshot(
     bool AutoHide,
     bool FullScreenAppActive);
 
-public enum StripHiddenReason { None, Disabled, NoTaskbar, VerticalTaskbar, FullScreen, TaskbarHidden, LayoutUnknown, NotEnoughSpace, NoSections }
+public enum StripHiddenReason { None, Disabled, NoTaskbar, VerticalTaskbar, FullScreen, TaskbarHidden, LayoutUnknown, NotEnoughSpace, NoSections, NotSelected }
 
 /// <summary>Where the strip window goes (physical px). The window spans the free gap; content is right-aligned in it.</summary>
 public sealed record StripPlacement(bool Visible, StripHiddenReason Reason, int X, int Y, int Width, int Height);
@@ -67,6 +67,7 @@ public static class StripLayout
         StripHiddenReason.LayoutUnknown => "Waiting to measure the taskbar layout…",
         StripHiddenReason.NotEnoughSpace => "Hidden: not enough free space on the taskbar (close some apps or turn off a section).",
         StripHiddenReason.NoSections => "Hidden: every section is turned off (Settings → Taskbar strip).",
+        StripHiddenReason.NotSelected => "Not selected for this display.",
         _ => "",
     };
 

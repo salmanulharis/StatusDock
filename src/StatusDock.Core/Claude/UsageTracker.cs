@@ -105,6 +105,40 @@ public sealed class UsageTracker
         return true;
     }
 
+    /// <summary>When a check last returned exactly the latest values (see <see cref="ConfirmUnchanged"/>).</summary>
+    public DateTimeOffset? LastUnchangedAt { get; private set; }
+    /// <summary>The last check that produced or repeated the current values. For scheduling only.</summary>
+    public DateTimeOffset? LastCheckedAt => Max(LastRateLimitsAt, LastUnchangedAt);
+    /// <summary>Until when the values are known, or can reasonably be taken, to be current.</summary>
+    public DateTimeOffset? CurrentAsOf { get { lock (_gate) return Max(LastRateLimitsAt, _confirmedAt); } }
+    private DateTimeOffset? _confirmedAt;
+
+    /// <summary>Longest time unchanged values are trusted while Claude is being used on this PC.</summary>
+    public static readonly TimeSpan TrustUnchangedWhileActive = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// For a report that <see cref="ApplyReport"/> rejected. Newer Claude Code versions (seen with 2.1.358) report reset times
+    /// in whole seconds, so a new response with the same percentages looks exactly like the saved copy. Repeating the latest
+    /// values is then the normal answer while usage doesn't change, not a failure.
+    /// <para>The observation time never moves. The values count as current unless Claude has been used here for a while
+    /// without any change, which suggests a saved copy.</para>
+    /// </summary>
+    /// <returns>False when the report is certainly a saved copy: it carries a known sub-second fetch time, is older than the
+    /// latest values, or a reset it lists has already passed.</returns>
+    public bool ConfirmUnchanged(IReadOnlyList<UsageWindow> windows, string? fingerprint, DateTimeOffset at, DateTimeOffset? lastActivityAt)
+    {
+        if (fingerprint is null || windows.Count == 0) return false;
+        if (windows.Any(w => w.ResetsAt is { } r && (r <= at || r.Ticks % TimeSpan.TicksPerSecond != 0))) return false;
+        lock (_gate)
+        {
+            if (LastFreshReportAt is not { } fresh || _seenReports.LastOrDefault() != fingerprint) return false;
+            LastUnchangedAt = Max(LastUnchangedAt, at);
+            if (lastActivityAt is null || lastActivityAt <= fresh || at - fresh <= TrustUnchangedWhileActive) _confirmedAt = Max(_confirmedAt, at);
+        }
+        Changed?.Invoke();
+        return true;
+    }
+
     /// <summary>Compatibility wrapper (tests, demo): a usage report without a known fingerprint.</summary>
     public bool ApplyWindows(IReadOnlyList<UsageWindow> windows, DateTimeOffset at, UsageSource source)
     {
@@ -177,7 +211,8 @@ public sealed class UsageTracker
             }
             if (w.ResetsAt is not null && w.ResetsAt <= now)
                 return new UsageWindowView(key, w.Label ?? LabelFor(key), UsageAvailability.ResetPassed, null, w.ResetsAt, w.ObservedAt, true, w.Source);
-            var stale = now - w.ObservedAt > StaleAfter;
+            var asOf = w.Source == UsageSource.UsageReport && _confirmedAt > w.ObservedAt ? _confirmedAt.Value : w.ObservedAt;
+            var stale = now - asOf > StaleAfter;
             return new UsageWindowView(key, w.Label ?? LabelFor(key), UsageAvailability.Available, w.UsedPercentage, w.ResetsAt, w.ObservedAt, stale, w.Source);
         }
     }

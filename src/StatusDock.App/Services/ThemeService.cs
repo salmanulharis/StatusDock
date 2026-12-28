@@ -10,6 +10,7 @@ public static class ThemeService
     private static ThemePreference _pref = ThemePreference.System;
     public static bool IsDark { get; private set; }
     private static bool? _applied;
+    private static bool _windowTheme;
     public static event Action? Changed;
 
     public static void Initialize(ThemePreference pref)
@@ -29,6 +30,19 @@ public static class ThemeService
         Apply();
     }
 
+    /// <summary>
+    /// Loads WPF's Fluent control theme. Called before the first popup, dashboard, dialog or menu: the tray icon and the
+    /// strips don't use it, so a normal background start doesn't spend the time and memory on it.
+    /// WPF fixes its default font size at first use (14 with Fluent, otherwise 12), so windows and menus set 14 themselves.
+    /// </summary>
+    public static void EnsureWindowTheme()
+    {
+        if (_windowTheme) return;
+        _windowTheme = true;
+        _applied = null;
+        Apply();
+    }
+
     private static void Apply()
     {
         var dark = _pref switch
@@ -42,10 +56,11 @@ public static class ThemeService
         // Re-applying an unchanged theme re-templates every window (scroll positions reset, list items regenerate),
         // so only act on a real change. Settings saves and frequent system "General" notifications land here.
         if (_applied == dark) return;
+        var changed = _applied is not null || IsDark != dark;
         _applied = dark;
         IsDark = dark;
 #pragma warning disable WPF0001
-        app.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
+        if (_windowTheme) app.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
 #pragma warning restore WPF0001
         // Swap our token dictionary (identified by content, since ThemeMode merges its own dictionaries too).
         var dicts = app.Resources.MergedDictionaries;
@@ -54,7 +69,7 @@ public static class ThemeService
         var existing = dicts.FirstOrDefault(d => d.Contains("SD.Background"));
         if (existing is null) dicts.Add(fresh);
         else dicts[dicts.IndexOf(existing)] = fresh;
-        Changed?.Invoke();
+        if (changed) Changed?.Invoke();
     }
 
     public static bool AppsUseLightTheme()

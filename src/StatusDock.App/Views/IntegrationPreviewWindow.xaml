@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Review Claude Code changes" Width="780" Height="680" MinWidth="560" MinHeight="480"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResizeWithGrip"
-        Background="{DynamicResource SD.Background}" FontFamily="{StaticResource SD.Font}" UseLayoutRounding="True"
+        Background="{DynamicResource SD.Background}" FontFamily="{StaticResource SD.Font}" FontSize="14" UseLayoutRounding="True"
         Icon="/Assets/StatusDock.ico">
     <Window.Resources>
         <FontFamily x:Key="Mono">Cascadia Mono, Consolas, Courier New</FontFamily>

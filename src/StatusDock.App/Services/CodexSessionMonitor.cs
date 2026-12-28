@@ -29,7 +29,44 @@ public sealed class CodexSessionMonitor
     public string Status { get; private set; } = "Looking for local Codex threads";
     public event Action? Changed;
 
-    public void Configure(bool enabled) => _enabled = enabled;
+    public void Configure(bool enabled)
+    {
+        if (_enabled == enabled) return;
+        _enabled = enabled;
+        Wake();
+    }
+
+    // With no Codex chat open there is nothing to follow: a new writer lock file wakes the scan, and the slow poll only
+    // covers a missed notification. Open chats are read every 2 s, because Codex keeps their files open while writing and
+    // Windows doesn't reliably report such writes.
+    private static readonly TimeSpan ActivePoll = TimeSpan.FromSeconds(2), QuietPoll = TimeSpan.FromSeconds(15);
+    private readonly SemaphoreSlim _wake = new(0, 1);
+    private FileSystemWatcher? _lockWatcher;
+
+    private void Wake() { try { _wake.Release(); } catch (SemaphoreFullException) { } }
+
+    private TimeSpan NextPoll(string home)
+    {
+        if (!_enabled) { _lockWatcher?.Dispose(); _lockWatcher = null; return Timeout.InfiniteTimeSpan; }
+        if (_writers.Count > 0) return ActivePoll;
+        if (_lockWatcher is null)
+        {
+            var locks = Path.Combine(home, "thread-writer-locks");
+            if (!Directory.Exists(locks)) return QuietPoll;
+            try
+            {
+                var watcher = new FileSystemWatcher(locks, "*.lock") { NotifyFilter = NotifyFilters.FileName };
+                watcher.Created += (_, _) => Wake();
+                watcher.Renamed += (_, _) => Wake();
+                watcher.Error += (_, _) => { watcher.Dispose(); if (_lockWatcher == watcher) _lockWatcher = null; Wake(); };
+                watcher.EnableRaisingEvents = true;
+                _lockWatcher = watcher;
+                return ActivePoll; // once more, in case a chat opened just before the watcher started
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { return ActivePoll; }
+        }
+        return QuietPoll;
+    }
 
     /// <summary>Returns a short description of an accepted approval signal (for the log), or null when ignored.</summary>
     public string? OnHook(BridgeEnvelope envelope)
@@ -52,7 +89,6 @@ public sealed class CodexSessionMonitor
         var home = CodexHooksIntegration.CodexHome();
         try
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
             do
             {
                 if (!_enabled)
@@ -61,6 +97,7 @@ public sealed class CodexSessionMonitor
                     _writers.Clear();
                     _approvals.Clear();
                     _sessions = [];
+                    await _wake.WaitAsync(NextPoll(home), stop);
                     continue;
                 }
 
@@ -83,9 +120,11 @@ public sealed class CodexSessionMonitor
                     Status = status;
                     Changed?.Invoke();
                 }
-            } while (await timer.WaitForNextTickAsync(stop));
+                await _wake.WaitAsync(NextPoll(home), stop);
+            } while (true);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally { _lockWatcher?.Dispose(); }
     }
 
     private CodexSession[] Scan(string home)

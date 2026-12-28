@@ -28,7 +28,7 @@ public enum UsageReportOutcome
 /// <param name="Fingerprint">
 /// Identifies the server response the values came from: the exact <c>resets_at</c> strings carry the fetch's sub-second
 /// offset, so the same fingerprint means the same fetch (Claude Code serves its saved copy for about a minute, and when it
-/// can't reach the usage service).
+/// can't reach the usage service). Newer versions round these times to whole seconds; see <see cref="UsageTracker.ConfirmUnchanged"/>.
 /// </param>
 /// <param name="CredentialExpiresAt">When Claude Code's sign-in expires (a timestamp only; no credential is ever read).</param>
 public sealed record UsageReportResult(bool Found, IReadOnlyList<UsageWindow> Windows, string? Problem,
@@ -207,6 +207,13 @@ public sealed class UsageRefreshPolicy
 {
     /// <summary>Regular cadence.</summary>
     public TimeSpan Interval { get; init; } = TimeSpan.FromMinutes(3);
+    /// <summary>
+    /// Cadence once a check has succeeded after the last Claude activity on this PC and no StatusDock window is open. The
+    /// values can then only change through another device, and each check costs about 3 s of CPU.
+    /// </summary>
+    public TimeSpan IdleInterval { get; init; } = TimeSpan.FromMinutes(6);
+    /// <summary>Usage may still settle for a moment after a turn ends, so a check this soon after it doesn't count as final.</summary>
+    public TimeSpan IdleAfter { get; init; } = TimeSpan.FromMinutes(2);
     /// <summary>Cadence while the Windows session is locked (nobody is looking; unlocking refreshes at once).</summary>
     public TimeSpan LockedInterval { get; init; } = TimeSpan.FromMinutes(15);
     /// <summary>Claude Code reuses its last usage response for about a minute (measured 40–90 s); running sooner can't be fresher.</summary>
@@ -224,7 +231,13 @@ public sealed class UsageRefreshPolicy
         bool UiVisible,
         DateTimeOffset? EarliestResetAt,
         bool Locked = false,
-        DateTimeOffset? ManualRequestAt = null);
+        DateTimeOffset? ManualRequestAt = null,
+        DateTimeOffset? LastActivityAt = null);
+
+    /// <summary>The regular cadence for the current situation.</summary>
+    public TimeSpan Cadence(Inputs i) => i.Locked ? LockedInterval
+        : !i.UiVisible && i.LastActivityAt is { } active && i.DataAt is { } data && data - active > IdleAfter ? IdleInterval
+        : Interval;
 
     /// <summary>Wait after <paramref name="failures"/> consecutive failures: 1, 2, 4, 8, then 15 minutes.</summary>
     public TimeSpan Backoff(int failures) => failures <= 0 ? TimeSpan.Zero
@@ -245,8 +258,8 @@ public sealed class UsageRefreshPolicy
         var earliest = EarliestNext(i);
         var manual = i.ManualRequestAt is { } m && (i.LastAttemptAt is null || m > i.LastAttemptAt);
         if (manual || i.ConsecutiveFailures > 0 || i.LastAttemptAt is null || i.DataAt is null) return earliest;
-        if (i.EarliestResetAt is { } r && i.DataAt < r && r > earliest && r < i.LastAttemptAt.Value + (i.Locked ? LockedInterval : Interval)) return r;
-        var periodic = i.LastAttemptAt.Value + (i.Locked ? LockedInterval : Interval);
+        if (i.EarliestResetAt is { } r && i.DataAt < r && r > earliest && r < i.LastAttemptAt.Value + Cadence(i)) return r;
+        var periodic = i.LastAttemptAt.Value + Cadence(i);
         return periodic > earliest ? periodic : earliest;
     }
 
@@ -261,7 +274,7 @@ public sealed class UsageRefreshPolicy
         var age = i.Now - i.DataAt.Value;
         if (i.UiVisible && age > OnViewMaxAge) { reason = "StatusDock is open"; return true; }
         var sinceAttempt = i.LastAttemptAt is { } la ? i.Now - la : TimeSpan.MaxValue;
-        if (sinceAttempt >= (i.Locked ? LockedInterval : Interval)) { reason = "scheduled"; return true; }
+        if (sinceAttempt >= Cadence(i)) { reason = "scheduled"; return true; }
         return false;
     }
 }

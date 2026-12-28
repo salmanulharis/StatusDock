@@ -162,3 +162,9 @@ How to verify Codex without side effects:
 - **Hooks:** generate `hooks.json` with `CodexHooksIntegration` in a temporary folder, start `codex app-server` with `CODEX_HOME` set to it, and call `hooks/list`. Never edit `~/.codex` for tests.
 - **Bridge path:** pipe a synthetic payload into the exact hook command. The log shows `Codex PermissionRequest for <id>`.
 - **CPU:** compare against an idle .NET control process. A Restart Manager query costs about 100 ms of CPU, so watch how often it runs.
+
+## StatusDock v0.2.1
+
+Results and measurements are in the [v0.2.1 notes](releases/v0.2.1.md#verification).
+
+How to measure: build `tools/Bench` in Release, then run `sdbench <exe> --warmup 30 --sample 200 --label x -- --background`. Stop the running app first. On the real profile use only the installed exe, because any other copy rewrites the startup entry; otherwise add `--demo`. Compare private memory, not the working set.

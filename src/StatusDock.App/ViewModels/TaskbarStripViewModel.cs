@@ -101,6 +101,16 @@ public sealed partial class StripLook : ObservableObject
     /// </summary>
     private static double ExactShift(Typeface face, string sample, double fontSize, double lineHeight)
     {
+        // The same few sizes are measured for every display (and twice per size): rasterise each only once.
+        var key = (sample, fontSize, lineHeight);
+        if (!Shifts.TryGetValue(key, out var shift)) Shifts[key] = shift = MeasureShift(face, sample, fontSize, lineHeight);
+        return shift;
+    }
+
+    private static readonly Dictionary<(string, double, double), double> Shifts = []; // UI thread only
+
+    private static double MeasureShift(Typeface face, string sample, double fontSize, double lineHeight)
+    {
         try
         {
             var text = new FormattedText(sample, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
@@ -249,8 +259,12 @@ public sealed partial class TaskbarStripViewModel : ObservableObject
         LookChanged?.Invoke();
     }
 
+    private bool? _lightTaskbar;
+
     public void ApplyTaskbarTheme(bool lightTaskbar)
     {
+        if (_lightTaskbar == lightTaskbar) return;
+        _lightTaskbar = lightTaskbar;
         TextBrush = lightTaskbar ? new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1A)) : Brushes.White;
         HoverBrush = new SolidColorBrush(lightTaskbar ? Color.FromArgb(0x14, 0, 0, 0) : Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
         SeparatorBrush = new SolidColorBrush(lightTaskbar ? Color.FromArgb(0x40, 0, 0, 0) : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
